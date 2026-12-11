@@ -27,7 +27,7 @@ import { readPatchRowIds, packageExists } from '../lib/deps/index.js'
 import { installRootCandidates } from '../lib/deps/services.js'
 import { checkSessionLog } from '../lib/kernel/session-health.js'
 import { sessionHealthLines } from '../lib/commands/commands/doctor.js'
-import { approvalHistoryLines, approvalsCommand } from '../lib/commands/commands/approvals.js'
+import { approvalHistoryLines, approvalsCommand, settleApprovalFloatFailure } from '../lib/commands/commands/approvals.js'
 import { yoloCommand } from '../lib/commands/commands/yolo.js'
 import { appendApproval, loadApprovalHistory, approvalLogPath, parseApprovalLines, APPROVAL_LOG_MAX, ensureApprovalHistory } from '../lib/kernel/approval-log.js'
 import { installPluginCommand, parsePluginArgs, gitSpecRef } from '../lib/market/commands/plugin.js'
@@ -1503,6 +1503,38 @@ description:
   await lua('require("dsh_tui").approval_decide("n")', [])
   hit = await waitNote('dsh-approval-decided')
   assert.equal(hit?.args?.[0], 'n', 'replacement approval still decides normally')
+  // 9d2. 多行 reason：reason 是模型生成的文本，而 nvim_buf_set_lines 拒绝任何
+  // 含 "\n" 的条目（"item contains newlines"）。旧实现把整段 reason 拼成一行
+  // `说明: …`，于是**一个多行 reason 就让整个浮窗打不开**（再被记成"拒绝"）。
+  {
+    await lua('require("dsh_tui").show_approval(...)', [{ toolName: 'bash', reason: '第一段说明\r\n第二段说明\n第三段 结束', args: JSON.stringify({ command: 'ls' }) }])
+    const multiF = await lua('return require("dsh_tui")._float', [])
+    const multiBody: string[] = await nvim.request('nvim_buf_get_lines', [multiF.buf, 0, -1, false])
+    assert.ok(multiBody.every((l) => !/[\r\n]/.test(l)), 'no approval buffer line carries an embedded CR/LF')
+    const reasonRows = multiBody.filter((l) => /第一段说明|第二段说明|第三段/.test(l))
+    assert.equal(reasonRows.length, 3, 'a three-line reason becomes three buffer lines')
+    const firstReason = reasonRows[0] ?? ''
+    const secondReason = reasonRows[1] ?? ''
+    assert.ok(firstReason.startsWith('说明: '), 'first reason line keeps the 说明 prefix')
+    assert.ok(firstReason.endsWith('第一段说明'), 'CRLF splits without leaving the CR behind')
+    assert.ok(/^ {2,}第二段说明/.test(secondReason), 'continuation lines are indented under the prefix')
+    log('approval reason lines:', JSON.stringify(reasonRows))
+    // 空 reason → `说明: 无`（旧实现会渲染成 "说明: "，用户看不出是"没写"还是"丢了"）
+    await lua('require("dsh_tui").show_approval(...)', [{ toolName: 'bash', reason: '' }])
+    const emptyF = await lua('return require("dsh_tui")._float', [])
+    const emptyBody: string[] = await nvim.request('nvim_buf_get_lines', [emptyF.buf, 0, -1, false])
+    assert.ok(emptyBody.includes('说明: 无'), 'empty reason renders as 说明: 无')
+    // 病态 reason（远多于 24 行）：与参数区同一个上限，超出部分用省略号明示。
+    const longReason = Array.from({ length: 40 }, (_, i) => `第${i + 1}段`).join('\n')
+    await lua('require("dsh_tui").show_approval(...)', [{ toolName: 'bash', reason: longReason }])
+    const longF = await lua('return require("dsh_tui")._float', [])
+    const longBody: string[] = await nvim.request('nvim_buf_get_lines', [longF.buf, 0, -1, false])
+    assert.ok(longBody.length <= 28, 'a pathological reason is capped instead of growing the float')
+    assert.ok(longBody.includes('      …'), 'the cap is visible as an ellipsis, never a silent truncation')
+    log('approval cap:', longBody.length, 'lines')
+    await lua('require("dsh_tui").approval_close_silent()', [])
+    drainNotes('dsh-approval-decided')
+  }
   // file-change diff block renders in the chat with whole-line groups
   feedA.pushDiff('✎ 修改 src/x.ts (+1 −1)', ['- old line', '+ new line', '  ctx'])
   await new Promise((r) => setTimeout(r, 200))
@@ -1619,6 +1651,13 @@ description:
     end
     return out`, [])
   assert.ok(approvalMaps.includes('a'), 'approval popup maps the always key')
+  // Esc 仍然走「拒绝」语义（AC-003：正常 y/a/n/Esc 的结果语义不变）——本次只改了
+  // reason 的分行与浮窗失败的 outcome，键位映射不该被动到。
+  const escRhs = await lua(`for _, m in ipairs(vim.api.nvim_buf_get_keymap(require("dsh_tui")._float.buf, "n")) do
+    if m.lhs == "<Esc>" then return tostring(m.rhs) end
+  end
+  return ""`, [])
+  assert.ok(String(escRhs).includes('approval_decide("n")'), 'Esc still decides through the rejected path')
   await lua('require("dsh_tui").approval_decide("always")', [])
   const alwaysDeadline = Date.now() + 2000
   let alwaysHit: { args?: unknown[] } | null = null
@@ -2261,6 +2300,34 @@ description:
     assert.ok(notices.some((n) => n.includes('审批历史浮窗打开失败')), 'failed history float reports an error instead of silence')
     // 空历史由命令层处理（notice），格式化函数本身不该崩。
     assert.doesNotThrow(() => approvalHistoryLines([], 50), 'empty history does not throw')
+  }
+
+  // 9g9. 审批浮窗打开失败 ≠ 人工拒绝：旧实现 settle 'rejected'，于是审计与
+  // /approvals 把"用户根本没看到请求"写成"用户拒绝"（还给出误导性的理由）。
+  // 宿主 vocabulary 里 `unavailable` 就是"没弹过窗/没做决定"，且 fail closed。
+  {
+    const outcomes: string[] = []
+    const notices: string[] = []
+    settleApprovalFloatFailure((o) => outcomes.push(o), (n) => notices.push(n))
+    assert.deepEqual(outcomes, ['unavailable'], 'failed float settles unavailable, not a human decision')
+    assert.ok(notices.some((n) => n.includes('审批不可用')), 'notice says the approval is unavailable')
+    assert.ok(notices.some((n) => n.includes('未由人决定')), 'notice says no human decided')
+    assert.ok(!notices.some((n) => n.includes('按拒绝处理')), 'notice no longer claims the approval was rejected')
+    log('approval float failure:', JSON.stringify(outcomes), JSON.stringify(notices))
+    // `/approvals` 侧也不许把"没弹窗"画成"用户拒绝"（✗）。
+    const historyRows = approvalHistoryLines([
+      { at: Date.now(), toolName: 'bash', reason: '', outcome: 'unavailable', sessionId: 's' },
+    ], 10)
+    assert.ok(historyRows.some((l) => l.startsWith('· ')), 'history marks the float failure with the neutral glyph')
+    assert.ok(historyRows.includes('    unavailable'), 'history records the float failure as unavailable')
+    assert.ok(!historyRows.some((l) => l.includes('✗')), 'history does not draw the rejected glyph for an undecided request')
+    // 断言在 WIRING 上：正确的辅助函数被绕过（catch 里仍写 'rejected'）正是这次
+    // bug 的形状——只测纯函数会让它重新溜回来。
+    const idxSrc = fs.readFileSync('src/commands/index.ts', 'utf8')
+    assert.ok(/settleApprovalFloatFailure\(A\.settleApproval, app\.notice\)/.test(idxSrc),
+      'the float-failure catch settles through the unavailable helper and the queue-aware settle (next head still advances)')
+    assert.ok(!/settleApproval\('rejected'\)/.test(idxSrc),
+      'a failed approval float is never recorded as a human rejection')
   }
 
   // 9f4. /plugin 参数解析（市场目录之外的直装入口）。纯函数：装/卸/列表/错误分支。

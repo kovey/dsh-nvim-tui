@@ -243,14 +243,41 @@ local function approval_arg_lines(raw)
   return out
 end
 
+--- Split a reason into buffer-safe lines. `reason` is model-authored text and
+--- may carry CRLF/LF/CR, but nvim_buf_set_lines REJECTS any entry containing
+--- a newline ("item contains newlines") — a single joined `说明: <reason>`
+--- line therefore aborted the whole float. Multi-line text becomes real
+--- buffer lines: the first keeps the `说明: ` prefix, continuations are
+--- indented under it, and a pathological reason is capped at the same
+--- 24 lines as the args section so the decision keys stay on screen.
+--- Empty/blank reason renders as `说明: 无`.
+local APPROVAL_REASON_MAX_LINES = 24
+
+local function approval_reason_lines(reason)
+  local text = tostring(reason or ''):gsub('\r\n', '\n'):gsub('\r', '\n')
+  if text:match('^%s*$') then return { '说明: 无' } end
+  local parts = vim.split(text, '\n', { plain = true })
+  -- A trailing newline is common and must not become an indent-only line.
+  while #parts > 1 and parts[#parts]:match('^%s*$') do table.remove(parts) end
+  local out = {}
+  for i, part in ipairs(parts) do
+    out[#out + 1] = (i == 1 and '说明: ' or '      ') .. part
+    if #out >= APPROVAL_REASON_MAX_LINES then
+      out[#out + 1] = '      …'
+      break
+    end
+  end
+  return out
+end
+
 --- Approval request (from approval/request). entry: {toolName, reason, args}.
 --- `reason` is already localized by the runner (displayReason when the host
 --- supplies one); `args` is the exact tool call recorded by the feed.
 function P.show_approval(entry)
   local lines = {
     '工具: ' .. tostring(entry.toolName or '?'),
-    '说明: ' .. tostring(entry.reason or '无'),
   }
+  for _, line in ipairs(approval_reason_lines(entry.reason)) do table.insert(lines, line) end
   local argLines = approval_arg_lines(entry.args)
   if #argLines > 0 then
     table.insert(lines, '')

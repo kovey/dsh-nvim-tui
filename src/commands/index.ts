@@ -8,7 +8,7 @@
  */
 import type { AppSlices, WritableSlice, QuestionsEntry } from '../kernel/app.js'
 import type { ApprovalRequest } from '../kernel/types.js'
-import { locale, t } from '../kernel/i18n.js'
+import { locale } from '../kernel/i18n.js'
 import { drainPrompts } from '../kernel/prompt.js'
 const W = (d: AppSlices['agent']) => d as WritableSlice<AppSlices['agent']>
 import type { App } from '../kernel/app.js'
@@ -73,7 +73,7 @@ import { installSettingsCommand } from './commands/settings.js'
 import { installAccountCommand } from './commands/account.js'
 import { installScheduleCommand } from './commands/schedule.js'
 import { installTerminalCommand } from './commands/terminal.js'
-import { installApprovalsCommand } from './commands/approvals.js'
+import { installApprovalsCommand, settleApprovalFloatFailure } from './commands/approvals.js'
 import { installDifficultyCommand } from './commands/difficulty.js'
 
 /** Fill the commands module's App slots and register its commands. */
@@ -113,11 +113,9 @@ export function installCommands(app: App): void {
   const showApprovalFloat = (req: ApprovalRequest): void => {
     if (app.slices.runtime.disposed) return
     void app.luaCall('require("dsh_tui").show_approval(...)', [approvalDisplay(req)]).catch(() => {
-      // Float failed to open for THIS head: settle it rejected and move on.
-      if (A.approvalReq === req) {
-        A.settleApproval('rejected')
-        app.notice(t('⚠ 审批浮窗打开失败，本次审批已按拒绝处理'))
-      }
+      // Float failed to open for THIS head — the user never decided, so fail
+      // closed as `unavailable` instead of recording a human rejection.
+      if (A.approvalReq === req) settleApprovalFloatFailure(A.settleApproval, app.notice)
     })
   }
   /** Close the visible approval float without sending dsh-approval-decided:
