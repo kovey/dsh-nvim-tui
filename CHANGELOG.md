@@ -3,6 +3,57 @@
 本文件记录 dsh-nvim-tui 各版本的改动与新增。版本号遵循语义化约定，
 每个版本标签的附注与本表对应条目一致。
 
+## [v0.6.11] — 2026-12-11
+
+### 发布要点
+
+本版是 **approval 展示与失败语义修复发布**：审批浮窗的 `说明` 行来自模型生成的 reason，
+而 `nvim_buf_set_lines` **拒绝任何含换行的条目**（`'replacement string' item contains
+newlines`）——旧实现把整段 reason 拼成一行 `说明: …`，于是**一个多行 reason 就让整个浮窗
+打不开**；浮窗打不开的 catch 又把这次审批 settle 成 `rejected`，于是"用户根本没看到请求"
+被记成"用户拒绝"，同时污染决策日志与宿主审计。修复分两半：Lua 侧把 reason 按 CRLF/LF/CR
+规范成**真正的 buffer 行**（首行保留 `说明: ` 前缀、续行缩进对齐、尾部空行丢弃、空白 reason
+渲染为 `说明: 无`、病态长度与参数区同一个 24 行上限并以 `…` 明示），Node 侧把浮窗失败的结局
+改为宿主自身的 fail-closed 词汇 `unavailable`（"没弹过窗/没有决定"），不再冒充人工拒绝；
+`/approvals` 历史对 `unavailable` 用中性 `·` 而不是拒绝符 `✗`。**正常审批路径完全不变**：
+y / a / n / Esc 的结果语义、队列推进与浮窗替换行为都与 v0.6.10 一致。宿主锚点不变
+（dsh `0.2.2-rc.4`；Node ≥24.9）。版本号已统一：`package.json`、`package-lock.json`、
+`src/kernel/app.ts` 的 `BUILD_VERSION` 均为 `0.6.11`。
+
+**本版不声称**：没有 rc.2 真机运行——真机验证基线仍只到 v0.6.8 的 rc.4 结构适配，本版只在
+仓库内 `npm run check` 与 `npm test`（build + smoke）层面验证；`standards` 检查本次是**自然
+0/0**（无新增/恶化违规、也无需接受存量基线），但扫描**达到 4000 文件上限**、结论是 WARN
+（覆盖面不完整）——**不**把它写成"全仓扫描完整"。
+
+### Fixed · 多行 reason 导致审批浮窗打不开
+
+- `nvim/lua/dsh_tui/popup_core.lua`：新增 `approval_reason_lines`——reason 是模型生成的
+  文本，可能带 CRLF / LF / CR，而 `nvim_buf_set_lines` 对任何含 `\n` 的条目直接抛
+  `item contains newlines`，旧实现那行 join 后的 `说明: <reason>` 会**整窗失败**（再被记成
+  拒绝）。现在先把 `\r\n`、`\r` 统一成 `\n` 再分行：第一行保留 `说明: ` 前缀，续行以 6 空格
+  缩进对齐（视觉上仍属于"说明"块），尾部空行丢弃（避免只留缩进的空行），纯空白 reason
+  渲染为 `说明: 无`；行数超过 `APPROVAL_REASON_MAX_LINES`（24，与参数区上限一致）时截断并
+  补一行 `      …`，让决策键位始终留在屏幕上。参数区 `approval_arg_lines` 不变。
+- 为什么不能只改 Node 侧：reason 的多行性是**渲染层**的约束（buffer 行不能含换行），Node
+  侧无论怎么转义都只能得到一行难读的长文本；真正的"多行 reason 可读"必须在 buffer 行上实现。
+
+### Fixed · 审批浮窗失败不再记成人工拒绝（`unavailable`）
+
+- `src/commands/commands/approvals.ts`：新增纯函数 `settleApprovalFloatFailure(settle,
+  notice)`，固定 settle `'unavailable'` 并提示 `⚠ 审批浮窗打开失败，本次审批不可用（未由人
+  决定）`。`unavailable` 是 dsh-user-approval 自己的 fail-closed 词汇（宿主把"没有答案"
+  都归一到这里），语义是"没有 UI 展示过、没有人决定"，与 `rejected` 的"人说了 no"不同。
+- `src/commands/index.ts`：`showApprovalFloat` 的 catch 改走该 helper，并保留 `A.approvalReq
+  === req` 守卫与该请求的 `A.settleApproval`（队列感知的 settle，失败后下一个 head 仍会推进）。
+  不再出现 `settleApproval('rejected')`——只测纯函数不够，smoke 直接对**接线**做源码断言，
+  防止 catch 里又被写回 `rejected`。
+- `src/commands/commands/approvals.ts` 的 `mark()` 对 `unavailable` 返回中性 `·`，`/approvals`
+  里"没弹窗"不再是 `✗`；记录内容本身就是 `unavailable`，读日志的人不会误以为有人拒绝。
+- `scripts/smoke.ts`：新增 3 行 reason（CRLF+LF）逐行断言（无 CR/LF 残留、首行带前缀、续行
+  缩进）、空 reason → `说明: 无`、40 行病态 reason 触顶（`      …`、总行数受限）、`<Esc>` 仍
+  映射到 `approval_decide("n")`（本版不动键位语义）、以及 `settleApprovalFloatFailure` 的
+  outcome/文案与 `/approvals` 历史的 `·`/`unavailable` 断言。
+
 ## [v0.6.10] — 2026-11-25
 
 ### 发布要点

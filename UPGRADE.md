@@ -20,6 +20,7 @@
 
 | 你的现状 | 读这一节 |
 |---|---|
+| nvim-tui v0.6.10（宿主 0.2.2-rc.4） | [v0.6.10 → v0.6.11（approval 多行 reason / unavailable 修复；宿主不变）](#v0610--v0611approval-多行-reason--unavailable-修复宿主不变) |
 | nvim-tui v0.6.9（宿主 0.2.2-rc.4） | [v0.6.9 → v0.6.10（feed 生命周期修复；宿主不变）](#v069--v0610feed-生命周期修复宿主不变) |
 | nvim-tui v0.6.8（宿主 0.2.2-rc.4） | [v0.6.8 → v0.6.9（pi-ai 嵌套 models 修复；宿主不变）](#v068--v069pi-ai-嵌套-models-修复宿主不变) |
 | nvim-tui v0.6.7（宿主 0.2.2-rc.1 / rc.2） | [v0.6.7 → v0.6.8（dsh 0.2.2-rc.4 适配；宿主锚点前移）](#v067--v068dsh-022-rc4-适配宿主锚点前移) |
@@ -51,6 +52,51 @@
 | nvim-tui ≤ v0.3.4（宿主 0.1.2-rc.1） | [v0.3.4 → v0.4.0（含宿主 0.1.2-rc.1 → 0.1.5-rc.1）](#v034--v040含宿主-012-rc1--015-rc1) |
 | nvim-tui v0.4.0 已升（宿主仍 0.1.2-rc.1） | 同上（宿主段落必读：peer 锚点已改为 `^0.1.5-rc.1`） |
 | 仅升级宿主 dsh（插件版本不变） | 见下方历史小节 |
+
+---
+
+## v0.6.10 → v0.6.11（approval 多行 reason / unavailable 修复；宿主不变）
+
+> **结论先行**：宿主不变（dsh `0.2.2-rc.4`；Node ≥24.9）。本版只修审批路径的两处展示/语义
+> 缺陷：多行 reason 会让审批浮窗**整窗打不开**，而打不开又被记成"用户拒绝"。零破坏：不需要
+> 改配置、不需要迁移，命令与键位（y / a / n / Esc）语义不变。
+
+```bash
+dsh plugin --profile <name> add "kovey/dsh-nvim-tui#v0.6.11"
+dsh --profile <name>
+```
+
+### 修了什么
+
+- **多行 reason 不再打不开浮窗**：`reason` 是模型生成的文本，可能含 CRLF / LF / CR；而
+  `nvim_buf_set_lines` 拒绝任何含换行的条目（`item contains newlines`）。旧实现把整段 reason
+  拼成一行 `说明: …`，一个多行 reason 就抛错、整个浮窗失败。`nvim/lua/dsh_tui/popup_core.lua`
+  现在先把 `\r\n` / `\r` 规范成 `\n` 再真的分成 buffer 行：首行保留 `说明: `，续行 6 空格
+  缩进，尾部空行丢弃，空白 reason 显示 `说明: 无`；超过 24 行（与参数区同一上限）截断并补
+  `      …`，决策键位不会滚出屏幕。
+- **浮窗失败不再冒充人工拒绝**：`src/commands/index.ts` 的 catch 现在走
+  `settleApprovalFloatFailure`（`src/commands/commands/approvals.ts`），settle `unavailable`
+  并提示"本次审批不可用（未由人决定）"。`unavailable` 是 dsh-user-approval 自己的 fail-closed
+  词汇——"没有展示过 UI、没有人决定"，因此宿主审计与决策日志不会把它读成"用户说了 no"。
+  队列感知的 settle 与 `approvalReq === req` 守卫保留，失败后下一个审批请求照常推进。
+- `/approvals` 历史对 `unavailable` 用中性 `·`（不是 `✗`），记录内容就是 `unavailable`。
+- `scripts/smoke.ts` 固定住这些行为：CRLF/LF 三行 reason 的逐行断言（无换行残留）、空
+  reason、40 行病态 reason 的触顶与省略号、`<Esc>` 仍映射 `approval_decide("n")`、以及
+  float 失败的 outcome/文案与 `/approvals` 的中性字形；另加一条**源码接线**断言，防止
+  catch 里重新写回 `rejected`。
+
+### 需要留意
+
+- 正常审批路径**不变**：y = 允许一次、a = 自动允许后续、n / Esc = 拒绝，浮窗替换与队列
+  推进与 v0.6.10 一致；本版只改 `说明` 的换行渲染与"浮窗打不开"这一失败分支的 outcome。
+- `unavailable` 是"不可用/未决定"，不是拒绝：如果看到这条历史，说明当时浮窗没能打开
+  （通常是 Lua 侧 RPC 失败），可以重试该操作让宿主重新发一次审批；它不会替你放行。
+- 依赖未变：本版不动 `package.json` 的依赖锚点，lock 只随根 `version` 变化；依赖审计口径仍是
+  runtime-only `npm audit --omit=dev`，本版未重新取数。
+- `standards` 检查本版是**自然 0/0**（无新增/恶化违规），但扫描**达到 4000 文件上限**、结论
+  是 WARN：覆盖面不完整，**不**代表全仓扫描完整。
+- 本版**不声称** rc.2 真机运行：真机验证基线仍是 v0.6.8 的 rc.4 结构适配，本版的验证只到
+  `npm run check` 与 `npm test`（build + smoke）。
 
 ---
 
