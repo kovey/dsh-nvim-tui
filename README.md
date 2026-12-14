@@ -46,29 +46,52 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
 
 | 依赖 | 要求 | 说明 |
 |---|---|---|
-| [dsh](https://www.npmjs.com/package/@deepseek-ai/dsh) | `>=0.2.2-rc.4 <0.3.0` | 已实测 0.2.2-rc.4 隔离宿主上的 headless 启动（`dsh --version` = `0.2.2-rc.4`，exit 0）：**最小 profile 下 peer 全绑定 rc4**；完整 profile 可能混合 rc2 peer（那只能证明宿主能起）；rc.4 相对 rc.2 的 TUI 消费面只有 `dsh-llm` 新增 `CONTENT_REFUSED` 一个错误码（非 breaking）；**能力 smoke 未在 rc4 重跑**（历史基线仍是 rc.1，见下）；整个 0.2.2 系列按稳定接口声明；0.3.0 未验证，故意不声明兼容 |
+| [dsh](https://www.npmjs.com/package/@deepseek-ai/dsh) | `>=0.3.0-rc.1 <0.4.0` | 已实测 0.3.0-rc.1 隔离宿主上的 headless 启动（`dsh --version` = `0.3.0-rc.1`，exit 0）：**最小 profile（`@deepseek-ai/dsh-base@0.3.0-rc.1` + `dsh-nvim-tui` 打包产物）下 peer 全绑定 rc.1**（`@deepseek-ai/cordis` 4.2.0），冷/热启动均 exit 0；TUI 消费面的 breaking 已适配并在 smoke 中用 rc.1 形状固定（见下）；**没有**做真实模型对话，也**没有**在 rc.1 上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke（历史真机基线仍是更早的 rc 版本）；完整 profile 未在 rc.1 上验证；0.2.2 及更早系列不再声明兼容（历史记录见 [docs/RC4-ADAPTATION.md](./docs/RC4-ADAPTATION.md)） |
 | [Neovim](https://neovim.io) | 0.9+（推荐 0.10+） | 0.10+ 完整体验（输入框四边框、弹窗提示嵌入边框）；0.9 可运行但降级 |
-| Node.js | 24.9+ | 跟随 dsh 0.2.2 的 `engines` 要求；旧 Node 需先升级 |
+| Node.js | `^24.22.3 \|\| >=26.13.1` | 跟随 dsh 0.3.0-rc.1 的 `engines` 要求（逐字一致）；旧 Node 不在支持范围，验证在 Node 24.22.3 上完成；**TUI 启动时主动检查 Node 版本**（`src/kernel/node-version.ts`），不在范围内会在创建 App / boot 之前向 stderr 打印当前版本与 `nvm use 24.22.3` 提示并以 exit 1 退出（`--help` / `--version` 不受影响）；Node 24.22.3 起截断的 zstd 帧解压抛 `Z_BUF_ERROR`，TUI 已把该情况归为 torn → `empty` |
 
 - **Neovim 0.9–0.12 全系列支持**：代码里只有 `nvim-0.9` / `nvim-0.10` 两档闸门，
   0.11 / 0.12 自动走完整分支；已逐项核对 0.12.6 的 breaking changes，均未使用。
+- **Node 版本 guard**：dsh 启动器自己不会拒绝旧 Node（Node 24.18 下 `dsh --version`
+  仍 exit 0），所以 TUI 在 `apply()` 里——`--help` / `--version` / 未知参数处理之后、
+  `createApp` 与 boot 之前——检查 `process.versions.node`：24.x 需 ≥ 24.22.3、25.x
+  不支持、26.x 需 ≥ 26.13.1、27+ 支持；不支持时向 stderr 输出当前版本（如 `v24.18.0`）
+  与 `nvm use 24.22.3` 提示并 exit 1，不会带着旧 Node 进入 rc.1 宿主。
 - **注意预发布版**：dsh 的 `next` dist-tag 是 release candidate，`latest` 可能更旧；
   安装时显式带版本或 `@next`，别让 `npm i -g @deepseek-ai/dsh` 装回旧版。
-- **rc.4 支持范围**：rc.4 宿主上实际验证到的是「TUI 进程能启动并渲染」（headless：
-  banner / 会话 / statusline 正常，`quit code=0`）。**没有**做真实模型对话，也没有在
-  rc.4 上逐项重跑子代理 / AgentTeam / worktree / MCP / 工具错误码 / batch append 的
-  能力 smoke——这些能力的历史验证基线仍是 rc.1。逐项差异见
-  [docs/RC4-ADAPTATION.md](./docs/RC4-ADAPTATION.md)。
-- **混合 peer 的风险**：若用 rc.4 宿主去启动一个仍由 rc.2 插件组成的完整 profile
+- **rc.1 支持范围**：rc.1 宿主上实际验证到的是「隔离前缀安装 + 最小 profile headless
+  启动并渲染 + 退出码 0」（`dsh --version` = `0.3.0-rc.1`，peer 全绑 rc.1；冷/热启动
+  `boot-complete` → `quit code=0` → `nvim-exit code=0`），以及 rc.1 声明下的类型编译与
+  三处消费面适配：`/mcp` 工具枚举改用 `tools.getAll(scope)`（旧宿主回退
+  `schemas(agent)`）、`/mcp probe` 优先 `mcpManager.probeFromClient(name, signal)`
+  （旧宿主回退 `probe(name, { signal })`）、`/sessions` 标题改用
+  `sessionProjections.getProjectionsFromCache(header, ['title'], ...)`（旧宿主回退
+  `cachedSnapshot`，再回退 `header.title`）。**没有**做真实模型对话（隔离 `DSH_HOME`
+  无 API key），也没有在 rc.1 宿主上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力
+  smoke——这些 smoke 是结构化桩。逐项差异、支持矩阵与未验证项见
+  [docs/RC1-ADAPTATION.md](./docs/RC1-ADAPTATION.md)。
+- **混合 peer 的风险**：若用 rc.1 宿主去启动一个由旧版插件组成的完整 profile
   （插件从 profile 树之外的目录链接进来），profile 作用域的模块路由不覆盖那些包，
-  插件实际解析到的 `@deepseek-ai/*` 可能是 rc.2 拷贝。这种组合只能证明「rc.4 的
-  launcher/宿主能起 TUI」，**不能**证明 peer 已全量绑到 rc.4；要验证后者，用只含
-  `@deepseek-ai/dsh-base` + `dsh-nvim-tui` 的最小 profile（本仓库已用它验证 rc.4 全绑定）。
-- **Web / Desktop 专属变化不是 TUI 功能**：rc3 的 DeepSeek 官网会话导入（浏览器上传
-  路由 `/api/deepseek-chat-import/archive` + 浏览器 UI 槽位，**没有** TUI 可调用的导入
-  API，也没有 CLI 子命令）、LiveShare 桌面分享修复（Electron `ELECTRON_RUN_AS_NODE`
-  传递）、Windows 安装器 restart-status 与 CI 的 bubblewrap 缓存，都属于 Web / Desktop
-  或发布链路。TUI 不提供这些入口，也不声称支持。
+  插件实际解析到的 `@deepseek-ai/*` 可能是旧拷贝（rc.4 / rc.2 等）。这种组合只能证明
+  「rc.1 的 launcher/宿主能起 TUI」，**不能**证明 peer 已全量绑到 rc.1；rc.1 的全绑定
+  验证用的是只含 `@deepseek-ai/dsh-base@0.3.0-rc.1` + `dsh-nvim-tui` 打包产物的最小
+  profile（安装时用 `--legacy-peer-deps`，避免 npm 把 `>=0.3.0-rc.1 <0.4.0` 解析成更新
+  的 rc 版并覆盖 `dsh-base` 钉住的 rc.1）。
+- **rc.1 宿主上 TUI 可用的能力**：`/mcp` 的 MCP 管理（状态 / 重启 / 探测）与工具清单
+  （适配 rc.1 工具注册表）、`/worktree` 的 Git worktree 创建 / 列出 / 恢复 / diff、
+  `/subagents` 与 `/team` 的子代理目录 / 续聊与共享任务板——这些是既有 TUI 入口在 rc.1
+  宿主上的继续可用；rc.1 新增的 worktree `enter`/`exit`/`fetch`、子代理容量/按用户选
+  模型 API 尚未接入 TUI。
+- **Web / Desktop 专属变化不是 TUI 功能**：代码审阅页（Web Forge 代码评审页）、
+  Web 远程（二维码登录 / 私密登录链接 / owner 批准的浏览器配对）、会话状态面板与
+  已读未读提醒、DeepSeek 官网会话导入（Web 设置 → 通用）、语音输入 / 朗读、
+  Web 插件市场 Discover 页（`plugin_market` 工具）、Timeline、`/side` 右侧栏、
+  IM 连接器（飞书 / 企业微信 / 钉钉等）与 MCP 连接器 UI、Office 预览（Desktop 原生
+  只读预览 / Web 侧栏文档预览）、Desktop 更新渠道，都属于 Web / Desktop 或发布链路
+  （另含 LiveShare、Windows 安装器等）。TUI 不提供这些入口，也不声称支持；TUI 自己的
+  `/market` 是本地插件管理、`/preview` 对 Office 文件用系统程序打开，都不是上述
+  Web / Desktop 页面。TUI 输入框的 `@` 补全只有文件与 `@session` 引用，**未实现**
+  插件引用，不声称支持。
 
 ## 主要特性
 
@@ -191,7 +214,8 @@ npm run e2e -- "你好，请只回复：收到"   # 真模型回归（需 dsh �
 | [docs/COMMANDS.md](./docs/COMMANDS.md) | 斜杠命令完整参考 |
 | [docs/CONFIG.md](./docs/CONFIG.md) | 配置项、环境变量、主题、难度路由、headless |
 | [docs/EXT-API.md](./docs/EXT-API.md) | 插件开放接口（Node / Lua 两面） |
-| [docs/RC4-ADAPTATION.md](./docs/RC4-ADAPTATION.md) | dsh 0.2.2-rc.4 支持范围与 rc2→rc4 差异 |
+| [docs/RC1-ADAPTATION.md](./docs/RC1-ADAPTATION.md) | dsh 0.3.0-rc.1 支持范围、rc.4→rc.1 差异与 Web/Desktop 边界 |
+| [docs/RC4-ADAPTATION.md](./docs/RC4-ADAPTATION.md) | dsh 0.2.2-rc.4 支持范围与 rc2→rc4 差异（历史） |
 | [docs/STRUCTURE.md](./docs/STRUCTURE.md) | 目录结构与设计决策 |
 | [UPGRADE.md](./UPGRADE.md) | 宿主与插件版本升级指南 |
 | [CHANGELOG.md](./CHANGELOG.md) | 版本变更记录 |

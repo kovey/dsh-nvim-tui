@@ -45,11 +45,12 @@ export interface SessionHealth {
  * "this session is lost": /sessions just errored. This separates those cases.
  *
  * Readability is decided by DECOMPRESSING, not by looking at the magic bytes.
- * Measured behaviour (node:zlib): a torn write keeps a VALID header and
- * `zstdDecompressSync` then yields an EMPTY buffer rather than throwing, so
- * "decompresses to nothing" is reported as `empty` — that is the torn-write
- * signal, and it is why a header/magic-byte check would have called the file
- * fine.
+ * Measured behaviour (node:zlib): a torn write keeps a VALID header and fails
+ * the frame — Node 24.18 yielded an EMPTY buffer, while the Node 24.22.3
+ * engines floor throws `Z_BUF_ERROR: unexpected end of file`. Both mean the
+ * same thing (the write was torn), so both are reported as `empty`; a foreign
+ * or corrupted frame (unknown prefix, bad checksum) stays `unreadable`.
+ * A header/magic-byte check would call the torn file fine.
  */
 export function checkSessionLog(dir: string): SessionHealth {
   const id = basename(dir)
@@ -72,7 +73,16 @@ export function checkSessionLog(dir: string): SessionHealth {
   try {
     const raw = readFileSync(full)
     if (raw.length === 0) return { id, log, status: 'empty', bytes, hadFault }
-    const plain = zstdDecompressSync(raw)
+    let plain: Buffer
+    try {
+      plain = zstdDecompressSync(raw)
+    } catch (err) {
+      // Truncated frame: the Node 24.18 behaviour (empty buffer) became
+      // `Z_BUF_ERROR: unexpected end of file` at the 24.22.3 engines floor.
+      // Anything else (unknown prefix, checksum/size damage) stays unreadable.
+      if ((err as { code?: unknown }).code !== 'Z_BUF_ERROR') throw err
+      return { id, log, status: 'empty', bytes, hadFault }
+    }
     if (plain.length === 0) return { id, log, status: 'empty', bytes, hadFault }
     return { id, log, status: 'ok', bytes, hadFault }
   } catch {

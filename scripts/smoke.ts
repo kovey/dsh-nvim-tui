@@ -26,6 +26,7 @@ import { handleDshExtRequest, matchSessionEventFilter } from '../lib/ext-api/ind
 import { readPatchRowIds, packageExists } from '../lib/deps/index.js'
 import { installRootCandidates } from '../lib/deps/services.js'
 import { checkSessionLog } from '../lib/kernel/session-health.js'
+import { nodeVersionSupported, nodeVersionRejection } from '../lib/kernel/node-version.js'
 import { sessionHealthLines } from '../lib/commands/commands/doctor.js'
 import { approvalHistoryLines, approvalsCommand, settleApprovalFloatFailure } from '../lib/commands/commands/approvals.js'
 import { yoloCommand } from '../lib/commands/commands/yolo.js'
@@ -55,6 +56,7 @@ import { worktreeCommand, worktreeDiffArgv, worktreeDiffLines } from '../lib/com
 import { mcpCommand } from '../lib/commands/commands/mcp.js'
 import { filesCommand, searchWorkspaceFiles } from '../lib/commands/commands/files.js'
 import { listSubagentChildren } from '../lib/sessions/subagent-list.js'
+import { installSessions } from '../lib/sessions/index.js'
 import { childRows, singleLineLabel, subagentsCommand } from '../lib/subagents/commands/subagents.js'
 import { installSubagents } from '../lib/subagents/index.js'
 import { wireHostEvents } from '../lib/kernel/host-events.js'
@@ -2171,6 +2173,11 @@ description:
     const tornDir = path.join(tmp, 'sess-torn')
     fs.mkdirSync(tornDir)
     fs.writeFileSync(path.join(tornDir, 'session.v3.jsonl.zstd'), Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x01]))
+    // foreign: content that is not a zstd frame at all — must stay unreadable,
+    // so the torn-write classification below is not a blanket "any zlib error".
+    const foreignDir = path.join(tmp, 'sess-foreign')
+    fs.mkdirSync(foreignDir)
+    fs.writeFileSync(path.join(foreignDir, 'session.v3.jsonl.zstd'), Buffer.from('not a zstd frame'))
 
     const hOk = checkSessionLog(okDir)
     assert.equal(hOk.status, 'ok', 'readable log → ok')
@@ -2178,9 +2185,11 @@ description:
     const hFault = checkSessionLog(faultDir)
     assert.equal(hFault.status, 'ok', "a faulted session's log still decompresses")
     assert.equal(hFault.hadFault, true, 'the .corrupt-backup sibling is what flags the fault')
-    // 实测：截断的帧带有效魔数，解压**返回空**而不是抛错 —— 所以 torn 落成
-    // `empty`。这正是「只查魔数会误判为正常」的原因。
-    assert.equal(checkSessionLog(tornDir).status, 'empty', 'torn write keeps a valid header; decompression yields empty and is reported as such')
+    // 实测：截断的帧带有效魔数，解压**返回空**（Node <24.22）或抛
+    // `Z_BUF_ERROR`（Node 24.22.3 起）—— 所以 torn 落成 `empty`。这正是
+    // 「只查魔数会误判为正常」的原因。
+    assert.equal(checkSessionLog(tornDir).status, 'empty', 'torn write keeps a valid header; a truncated frame is reported as empty')
+    assert.equal(checkSessionLog(foreignDir).status, 'unreadable', 'a non-zstd frame with content stays unreadable')
     assert.equal(checkSessionLog(path.join(tmp, 'missing')).status, 'unreadable', 'missing dir → unreadable (never throws)')
 
     const lines = sessionHealthLines([okDir, faultDir, tornDir], 10).join('\n')
@@ -2189,7 +2198,30 @@ description:
     assert.ok(lines.includes('sess-fault'), 'faulted session is named')
     assert.ok(lines.includes('invalid persisted inbox splice'), 'repair guidance names the real error')
     assert.doesNotThrow(() => sessionHealthLines([], 10), 'empty session list does not throw')
+    log('session health: torn → empty (Node 24.22 zstd Z_BUF_ERROR), foreign → unreadable')
     fs.rmSync(tmp, { recursive: true, force: true })
+  }
+
+  // 9g7b. Node 版本门槛（dsh 0.3.0-rc.1 的 engines.node）。启动器自己不拒绝旧
+  // Node（24.18 下 `dsh --version` 仍 exit 0），所以 TUI 在 apply 里前置 guard：
+  // `^24.22.3 || >=26.13.1` —— 24.22.3+ 的 24.x 支持、25.x 不支持、26.13.1+ 支持、
+  // 27+ 支持；无法解析的版本 fail closed。拒绝消息必须点出当前版本与 nvm 切换提示。
+  {
+    assert.equal(nodeVersionSupported('24.18.0'), false, 'Node 24.18 is below the rc.1 engine floor')
+    assert.equal(nodeVersionSupported('24.22.3'), true, 'Node 24.22.3 is the first supported 24.x')
+    assert.equal(nodeVersionSupported('24.22.2'), false, 'one patch below the 24.x floor stays rejected')
+    assert.equal(nodeVersionSupported('25.0.0'), false, 'Node 25.x is outside ^24.22.3 || >=26.13.1')
+    assert.equal(nodeVersionSupported('26.13.0'), false, 'Node 26.13.0 is below the second supported line')
+    assert.equal(nodeVersionSupported('26.13.1'), true, 'Node 26.13.1 opens the >=26.13.1 line')
+    assert.equal(nodeVersionSupported('27.0.0'), true, 'Node 27+ is supported')
+    assert.equal(nodeVersionSupported('24.23.0'), true, 'later 24.x releases stay supported')
+    assert.equal(nodeVersionSupported('v24.22.3'), true, 'the leading v is accepted')
+    assert.equal(nodeVersionSupported('not-a-version'), false, 'unparseable version fails closed')
+    const msg = nodeVersionRejection('24.18.0')
+    assert.ok(msg.includes('v24.18.0'), 'rejection names the current version')
+    assert.ok(msg.includes('nvm use 24.22.3'), 'rejection gives the nvm switch hint')
+    assert.ok(msg.includes('^24.22.3 || >=26.13.1'), 'rejection states the required range')
+    log('node guard: 24.18/24.22.2/25.x/26.13.0 rejected, 24.22.3/26.13.1/27+ accepted')
   }
 
   // 9g8. 审批历史「落盘」回归（真 bug）：approvalHistory 原先只在内存里，
@@ -3856,9 +3888,15 @@ description:
       },
     }
     const mcpNotices: string[] = []
+    let schemasAgent: unknown
     const fakeMcp = {
       slices: { sessions: { activeId: 's', live: new Map([['s', { handle: { agent: {} } }]]) } },
-      svc: (name: string) => name === 'mcpManager' ? manager : name === 'tools' ? { schemas: () => [] } : undefined,
+      svc: (name: string) => name === 'mcpManager' ? manager : name === 'tools' ? {
+        schemas: (agent: unknown) => {
+          schemasAgent = agent
+          return [{ name: 'mcp__srv__legacy' }]
+        },
+      } : undefined,
       notice: (x: unknown) => mcpNotices.push(String(x)),
       luaCall: async (_code: string, args?: unknown[]) => { floats.push(args ?? []) },
     }
@@ -3870,6 +3908,10 @@ description:
     assert.equal(probed, 'srv', '/mcp probe hits the manager')
     assert.ok(mcpNotices.some((n) => n.includes('MCP server 已重启')), 'mcp restart is visible')
     assert.ok(String(floats.at(-1)?.[1]).includes('toolNames'), '/mcp probe renders the probe result')
+    await mcpCommand(fakeMcp as never, '')
+    assert.equal(schemasAgent, fakeMcp.slices.sessions.live.get('s')?.handle.agent,
+      'rc4 /mcp reads the tool registry through tools.schemas(agent)')
+    assert.ok(mcpNotices.some((n) => n.includes('srv: 1 个工具')), 'rc4 /mcp lists MCP tools from schemas')
 
     const noMcp: string[] = []
     await mcpCommand({
@@ -3878,6 +3920,109 @@ description:
       notice: (x: unknown) => noMcp.push(String(x)),
     } as never, 'status')
     assert.ok(noMcp.some((n) => n.includes('MCP manager 未装配')), 'missing mcpManager is reported')
+  }
+
+  // 0.3.0-rc1 host shape: `tools.schemas(agent)` became `tools.getAll(scope)`
+  // and the MCP probe seam became `probeFromClient(name, signal)`. A host that
+  // publishes ONLY those faces must still serve /mcp (AC-003, TC-004/TC-006).
+  {
+    const agent = { name: 'rc1-agent' }
+    const calls: string[] = []
+    const notices: string[] = []
+    const floats: unknown[][] = []
+    const manager = {
+      list: () => [{ name: 'srv', configured: true, status: { state: 'ready' } }],
+      restart: async () => {},
+      probeFromClient: async (name: string, signal: AbortSignal) => {
+        calls.push(`probeFromClient:${name}`)
+        assert.ok(signal instanceof AbortSignal, 'rc1 /mcp probe passes the caller signal to probeFromClient')
+        return { ok: true, toolNames: ['toolA'], truncated: false, durationMs: 1 }
+      },
+    }
+    const fake = {
+      slices: { sessions: { activeId: 's', live: new Map([['s', { handle: { agent } }]]) } },
+      svc: (name: string) => name === 'mcpManager' ? manager : name === 'tools' ? {
+        getAll: (scope: unknown) => {
+          calls.push('getAll')
+          assert.equal(scope, agent, 'rc1 /mcp reads tool names through getAll(scope)')
+          return [{ name: 'mcp__srv__toolA' }]
+        },
+      } : undefined,
+      notice: (x: unknown) => notices.push(String(x)),
+      luaCall: async (_code: string, args?: unknown[]) => { floats.push(args ?? []) },
+    }
+    await mcpCommand(fake as never, 'probe srv')
+    assert.ok(calls.includes('probeFromClient:srv'), 'rc1 /mcp probe uses probeFromClient')
+    assert.ok(String(floats.at(-1)?.[1]).includes('toolNames'), 'rc1 probe result is rendered')
+    await mcpCommand(fake as never, '')
+    assert.ok(calls.includes('getAll'), 'rc1 /mcp reads the tool registry through getAll')
+    assert.ok(notices.some((n) => n.includes('srv: 1 个工具')), 'rc1 /mcp lists MCP tools from getAll')
+    log('rc1 host shape: /mcp probe via probeFromClient, tools via getAll ok')
+  }
+
+  // /sessions title cache across the projection API generations: rc1 serves
+  // the decoded title from `getProjectionsFromCache(header, ['title'],
+  // { acceptLowerFormatVersion: true })`; rc4 served it through
+  // `cachedSnapshot`; the header's own title stays the last fallback. A rename
+  // must stay visible on both host generations (AC-003, TC-004).
+  {
+    const cwd = process.cwd()
+    const history = [
+      { id: 'session-rc1', cwd, createdAt: 1 },
+      { id: 'session-rc4', cwd, createdAt: 2 },
+      { id: 'session-header', cwd, createdAt: 3, title: 'header title' },
+    ]
+    const seen: string[] = []
+    let generation: 'rc1' | 'rc4' | 'none' = 'rc1'
+    const rc1Projections = {
+      getProjectionsFromCache: (header: { id?: string }, keys?: readonly string[], options?: { acceptLowerFormatVersion?: boolean }) => {
+        seen.push(`rc1:${String(header.id)}:${String(keys?.join(','))}:${String(options?.acceptLowerFormatVersion)}`)
+        return header.id === 'session-rc1' ? { values: { title: 'rc1 renamed' } } : undefined
+      },
+    }
+    const rc4Cache = {
+      cachedSnapshot: (header: { id?: string }, keys?: readonly string[]) => {
+        seen.push(`rc4:${String(header.id)}:${String(keys?.join(','))}`)
+        return header.id === 'session-rc4' ? { values: { title: 'rc4 renamed' } } : undefined
+      },
+    }
+    const fake = {
+      slices: { sessions: { historyById: new Map() }, ui: {} },
+      svc: (name: string) => {
+        if (name === 'sessionPersistence') return { list: async () => history.map((header) => ({ header })) }
+        if (generation === 'rc1') {
+          if (name === 'sessionProjections') return rc1Projections
+          if (name === 'sessionProjectionCache') return { checkpointRowsForHeader: () => undefined }
+        }
+        if (generation === 'rc4' && name === 'sessionProjectionCache') return rc4Cache
+        return undefined
+      },
+      notice: () => {},
+      exitDiag: () => {},
+      registerCommands: () => {},
+    }
+    installSessions(fake as never)
+    const sessions = fake.slices.sessions as unknown as {
+      historyById: Map<string, { title?: string | undefined }>
+      refreshHistory: () => Promise<void>
+    }
+    await sessions.refreshHistory()
+    assert.equal(sessions.historyById.get('session-rc1')?.title, 'rc1 renamed',
+      'rc1 /sessions shows the renamed title from getProjectionsFromCache')
+    assert.ok(seen.includes('rc1:session-rc1:title:true'),
+      'rc1 read asks for the title projection with acceptLowerFormatVersion')
+    assert.equal(sessions.historyById.get('session-header')?.title, 'header title',
+      'the header title is the last fallback')
+    generation = 'rc4'
+    await sessions.refreshHistory()
+    assert.equal(sessions.historyById.get('session-rc4')?.title, 'rc4 renamed',
+      'rc4 /sessions shows the renamed title from cachedSnapshot')
+    assert.ok(seen.includes('rc4:session-rc4:title'), 'rc4 read still asks the cache for the title projection')
+    generation = 'none'
+    await sessions.refreshHistory()
+    assert.equal(sessions.historyById.get('session-rc1')?.title, undefined,
+      'without a projection cache the title stays absent instead of being invented')
+    log('projection title: rc1 getProjectionsFromCache, rc4 cachedSnapshot, header fallback ok')
   }
 
   // /files search: the bounded filename/path scan feeds the picker and the pick

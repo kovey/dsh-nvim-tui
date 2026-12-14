@@ -36,7 +36,8 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { setLocale } from './kernel/i18n.js'
-import { parseTuiArgs, TUI_HELP } from './kernel/cli.js'
+import { parseTuiArgs, TUI_HELP, type TuiArgs } from './kernel/cli.js'
+import { nodeVersionSupported, nodeVersionRejection } from './kernel/node-version.js'
 import { BUILD_VERSION } from './kernel/app.js'
 import { createApp } from './kernel/app.js'
 import { installExtApi } from './ext-api/index.js'
@@ -53,7 +54,7 @@ import { installDeps } from './deps/index.js'
 import { boot, installRuntime } from './boot/boot.js'
 import type { RuntimeCtx, RunnerConfig } from './kernel/types.js'
 
-import { captureHostStartupStderr } from './kernel/host-stderr.js'
+import { captureHostStartupStderr, releaseHostStartupStderr } from './kernel/host-stderr.js'
 
 // Module-scope side effect, NOT inside apply(): measured in a real PTY, the
 // host's activation warning reaches the terminal only AFTER this module is
@@ -80,6 +81,44 @@ export type {
 export { EXT_API_VERSION, EXT_HANDLER_TIMEOUT_MS, matchSessionEventFilter } from './ext-api/index.js'
 
 /**
+ * Early exits before createApp/boot: --help / --version / unknown arguments
+ * first, then the Node engine guard. Help/version must stay available on old
+ * Node, so they run before the guard.
+ *
+ * Returns true when the process was asked to exit.
+ */
+function earlyExit(cli: TuiArgs, exit: (code: number) => void): boolean {
+  if (cli.help) {
+    process.stdout.write(TUI_HELP)
+    exit(0)
+    return true
+  }
+  if (cli.version) {
+    process.stdout.write(`dsh-nvim-tui ${BUILD_VERSION}\n`)
+    exit(0)
+    return true
+  }
+  if (cli.unknown.length > 0) {
+    process.stderr.write(`dsh-nvim-tui: unknown argument(s): ${cli.unknown.join(' ')}\n${TUI_HELP}`)
+    exit(2)
+    return true
+  }
+  // dsh 0.3.0-rc.1 requires Node `^24.22.3 || >=26.13.1`; the launcher itself
+  // does not reject older runtimes (`dsh --version` exits 0 on Node 24.18).
+  // Refuse before createApp/boot instead of failing later in the host.
+  const nodeVersion = process.versions.node
+  if (!nodeVersionSupported(nodeVersion)) {
+    // Module scope took over process.stderr for the host's startup warning;
+    // restore the real writer so the rejection actually reaches the terminal.
+    releaseHostStartupStderr()
+    process.stderr.write(nodeVersionRejection(nodeVersion))
+    exit(1)
+    return true
+  }
+  return false
+}
+
+/**
  * Mount the Neovim TUI runner over dsh-base.
  */
 export function apply(ctx: Context, config: RunnerConfig = {}): void {
@@ -94,21 +133,7 @@ export function apply(ctx: Context, config: RunnerConfig = {}): void {
     if (typeof appExit === 'function') appExit(code)
     else process.exit(code)
   }
-  if (cli.help) {
-    process.stdout.write(TUI_HELP)
-    exit(0)
-    return
-  }
-  if (cli.version) {
-    process.stdout.write(`dsh-nvim-tui ${BUILD_VERSION}\n`)
-    exit(0)
-    return
-  }
-  if (cli.unknown.length > 0) {
-    process.stderr.write(`dsh-nvim-tui: unknown argument(s): ${cli.unknown.join(' ')}\n${TUI_HELP}`)
-    exit(2)
-    return
-  }
+  if (earlyExit(cli, exit)) return
   const effective: RunnerConfig = { ...config }
   if (cli.resumeId !== undefined) effective.resumeSessionId = cli.resumeId
   if (cli.resumeLatest === true) effective.resumeLatest = true

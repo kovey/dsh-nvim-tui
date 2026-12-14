@@ -16,6 +16,7 @@ import { registerNvimNotification } from '../kernel/rpc.js'
 import { saveUiPref, uiPref } from './prefs.js'
 import { listSubagentChildren } from './subagent-list.js'
 import { truncateStoredRaw } from './subagent-cleanup.js'
+import { cachedSessionTitle } from './projection-title.js'
 import {
   createSession, resumeSession, switchTo, selectSession,
   forkSession, welcomeLines, updateTitle, disposeLiveSession,
@@ -155,14 +156,14 @@ export function installSessions(app: App): void {
       // Persisted titles live in the projection cache (SessionHeader carries
       // no title field): read the cached `title` projection per header so a
       // user rename survives restarts in /sessions without opening the log.
-      // The cache is its own service (`sessionProjectionCache`); fall back to
-      // the base registry for profiles that expose the read there.
-      const projections = app.svc('sessionProjectionCache') ?? app.svc('sessionProjections')
+      // rc1 serves it from `sessionProjections.getProjectionsFromCache`; rc4
+      // served the same title through `cachedSnapshot`. Try either service so
+      // both host generations keep the rename visible.
+      const titleSources = [app.svc('sessionProjections'), app.svc('sessionProjectionCache')]
       const cachedTitle = (h: { id: string; inheritedEventCount?: number }): string | undefined => {
-        if (typeof projections?.cachedSnapshot !== 'function') return undefined
         try {
-          const title = projections.cachedSnapshot(h, ['title'])?.values?.['title']
-          if (typeof title === 'string' && title !== '') return title
+          const title = cachedSessionTitle(titleSources, h)
+          if (title !== undefined) return title
         } catch {}
         return undefined
       }

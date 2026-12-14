@@ -20,6 +20,7 @@
 
 | 你的现状 | 读这一节 |
 |---|---|
+| nvim-tui v0.6.11（宿主 0.2.2-rc.4） | [v0.6.11 → 下一版（dsh 0.3.0-rc.1 适配；宿主锚点前移）](#v0611--下一版dsh-030-rc1-适配宿主锚点前移) |
 | nvim-tui v0.6.10（宿主 0.2.2-rc.4） | [v0.6.10 → v0.6.11（approval 多行 reason / unavailable 修复；宿主不变）](#v0610--v0611approval-多行-reason--unavailable-修复宿主不变) |
 | nvim-tui v0.6.9（宿主 0.2.2-rc.4） | [v0.6.9 → v0.6.10（feed 生命周期修复；宿主不变）](#v069--v0610feed-生命周期修复宿主不变) |
 | nvim-tui v0.6.8（宿主 0.2.2-rc.4） | [v0.6.8 → v0.6.9（pi-ai 嵌套 models 修复；宿主不变）](#v068--v069pi-ai-嵌套-models-修复宿主不变) |
@@ -52,6 +53,96 @@
 | nvim-tui ≤ v0.3.4（宿主 0.1.2-rc.1） | [v0.3.4 → v0.4.0（含宿主 0.1.2-rc.1 → 0.1.5-rc.1）](#v034--v040含宿主-012-rc1--015-rc1) |
 | nvim-tui v0.4.0 已升（宿主仍 0.1.2-rc.1） | 同上（宿主段落必读：peer 锚点已改为 `^0.1.5-rc.1`） |
 | 仅升级宿主 dsh（插件版本不变） | 见下方历史小节 |
+
+---
+
+## v0.6.11 → 下一版（dsh 0.3.0-rc.1 适配；宿主锚点前移）
+
+> **结论先行**：宿主锚点前移 **dsh `0.2.2-rc.4` → `0.3.0-rc.1`**（`peerDependencies` 与
+> `engines.dsh` 均为 `>=0.3.0-rc.1 <0.4.0`），**Node 要求提高到
+> `^24.22.3 || >=26.13.1`**（与 rc.1 dsh 的 `engines` 逐字一致；旧 Node 不在支持范围），
+> TUI 启动时新增 Node 版本 guard：dsh 启动器自己不拒绝旧 Node（Node 24.18 下
+> `dsh --version` 仍 exit 0），TUI 在 `apply()` 里检查到低于门槛时向 stderr 输出当前
+> 版本与 `nvm use 24.22.3` 提示并 exit 1（`--help` / `--version` 不受影响）；
+> `@deepseek-ai/cordis` 对齐 rc.1 实际依赖 `~4.2.0`。TUI 消费面有两处删除性 breaking
+> （`tools.schemas`、投影缓存 `cachedSnapshot`）与一处 MCP probe 入口对齐，已适配并保留
+> 旧宿主回退；Node 24.22.3 起截断 zstd 帧抛 `Z_BUF_ERROR`，TUI 已归为 torn → `empty`。
+> 隔离前缀的最小 profile（`@deepseek-ai/dsh-base@0.3.0-rc.1` + `dsh-nvim-tui` 打包产物，
+> peer 全绑 rc.1）在 rc.1 宿主上 headless 启动冷/热各一次 exit 0；**没有**做真机模型对话，
+> 也**没有**在 rc.1 上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke；
+> 完整 profile 未在 rc.1 上验证。Web / Desktop 专属页面不属 TUI。逐项差异与支持矩阵见
+> [docs/RC1-ADAPTATION.md](./docs/RC1-ADAPTATION.md)。版本号尚未 bump：工作区当前仍是
+> `0.6.11`，发布时统一。
+
+```bash
+# 1) 升级 Node（24.x 需 >=24.22.3；26.x 需 >=26.13.1；验证在 Node 24.22.3 上完成）
+node --version
+
+# 2) 升级宿主（显式带版本，别让 latest/next 装成别的 rc）
+npm i -g @deepseek-ai/dsh@0.3.0-rc.1
+dsh --version   # 期望 0.3.0-rc.1
+
+# 3) 升级插件（git/tag 依赖只能用 add 带新 ref 重写；tag 以实际发布为准）
+dsh plugin --profile <name> add "kovey/dsh-nvim-tui#<下一版 tag>"
+dsh --profile <name>
+```
+
+### 需要做什么
+
+- **必须**：Node 达到 `^24.22.3 || >=26.13.1`；宿主升到 `0.3.0-rc.1`；插件升到包含本次
+  适配的版本（低于它的版本仍声明 `>=0.2.2-rc.4 <0.3.0`，会被新版 `engines.dsh` / peer
+  区间判为不兼容）。TUI 自带启动 guard：Node 不在范围内时启动会直接 exit 1 并提示
+  `nvm use 24.22.3`，不会进入宿主；不要把它当成"启动器已拦截"——`dsh --version` 等
+  launcher 命令在旧 Node 上仍可能 exit 0。
+- **不需要**：改 `cordis.patch.yml` 或重跑数据迁移——session 格式版本在 rc.4 与 rc.1
+  都是 4；TUI 两处删除性 breaking 都做了运行时 feature-detect 与回退，但为了拿到 rc.1
+  的正确行为应升级插件。
+- **rc.1 宿主上的 TUI 行为**：
+  - **Node 版本 guard**：`src/kernel/node-version.ts` 按 `^24.22.3 || >=26.13.1` 判定
+    （24.x 需 ≥24.22.3、25.x 不支持、26.x 需 ≥26.13.1、27+ 支持）；`apply()` 在
+    `--help` / `--version` / 未知参数处理之后、`createApp`/boot 之前检查
+    `process.versions.node`，不支持时向 stderr 输出当前版本与 `nvm use 24.22.3` 并以
+    exit 1 退出。
+  - `/mcp` 工具清单改走 `tools.getAll(scope)`（旧宿主回退 `tools.schemas(agent)`）；
+    `/mcp probe` 优先 `mcpManager.probeFromClient(name, signal)`（旧宿主回退
+    `probe(name, { signal })`）；两者都缺失时给出提示而不是崩溃。
+  - `/sessions` 的持久化标题改走 `sessionProjections.getProjectionsFromCache(header,
+    ['title'], { acceptLowerFormatVersion: true })`（旧宿主回退 `cachedSnapshot`，再回退
+    `header.title`）。
+  - `/fork`、`/worktree`、`/subagents`、`/team` 在 rc.1 的接口形状检查下不需要改调用；
+    `sessions.fork()` 已被 rc.1 删除，TUI 不走它（`/fork` 走 `agents.create` + `seed` +
+    `inheritedEventCount` + `meta.isSeeded`）。
+- **Node 24.22.3 的 zstd 行为变化**：截断的 `session.v3.jsonl.zstd` 现在解压抛
+  `Z_BUF_ERROR`（以前返回空 buffer）。`/doctor` 的会话健康检查继续把它报成 torn
+  （`empty`）；非 zstd 内容或损坏帧仍是 `unreadable`。如果你有外部脚本自己调用
+  `zstdDecompressSync` 检查会话日志，需要把 `Z_BUF_ERROR` 当作 torn 处理。
+
+### 升级后怎么确认
+
+- `dsh --version` → `0.3.0-rc.1`。
+- Node 版本 guard：在 Node 24.18 上启动 TUI profile 应以 exit 1 结束，stderr 含当前
+  版本（`v24.18.0`）、要求范围 `^24.22.3 || >=26.13.1` 与 `nvm use 24.22.3` 提示；切到
+  Node 24.22.3 后 headless 启动 exit 0。（`--help` / `--version` 在 guard 之前处理，
+  不受影响。）
+- 最小 profile（`@deepseek-ai/dsh-base@0.3.0-rc.1` + `dsh-nvim-tui`）下 headless 启动
+  exit 0，dump 有 banner（`dsh-nvim-tui <版本>`）/会话/statusline；错误日志有
+  `boot-complete`、`quit code=0`、`nvim-exit code=0`。
+- 若用完整 profile 启动失败，先分清是宿主 / 混合 peer：rc.1 宿主 + 旧版插件混装只证明
+  launcher 能起；安装 rc.1 时 npm 可能把 `>=0.3.0-rc.1 <0.4.0` 解析成更新的 rc 版并
+  覆盖 `dsh-base` 钉住的 rc.1，隔离验证时用 `--legacy-peer-deps`，并核对 profile 的
+  `npm ls` 是否全为 rc.1。
+
+### 本版未支持 / 不声称
+
+- 没有做 rc.1 真机模型对话（隔离 `DSH_HOME` 无凭据）；能力级 smoke 是结构化桩，未在
+  rc.1 宿主上逐项真机重跑子代理 / AgentTeam / worktree / MCP，完整 profile 也未验证。
+- Web / Desktop 专属：代码审阅页、Web 远程（二维码登录 / 私密登录链接 / 浏览器配对）、
+  会话状态面板与已读未读、DeepSeek 官网会话导入、语音 / 朗读、Web 插件市场 Discover 页
+  （`plugin_market` 工具）、Timeline、`/side` 右侧栏、IM 连接器（飞书 / 企业微信 / 钉钉等）
+  与 MCP 连接器 UI、Office 预览（Desktop 原生只读 / Web 侧栏文档预览）、Desktop 更新渠道
+  → TUI 不提供入口，不声称支持。
+- TUI 的 `/market` 是本地插件管理，不是 Web Discover 页；`@` 补全只覆盖文件与
+  `@session`，`@` 插件引用未实现。
 
 ---
 

@@ -75,7 +75,10 @@ export interface McpManagedServerView {
 export interface McpManagerService {
     list(): McpManagedServerView[];
     restart(name: string): Promise<void>;
-    probe(name: string, options?: {
+    /** 0.3.0-rc1 probe seam: the caller owns cancellation. */
+    probeFromClient?: (name: string, signal: AbortSignal) => Promise<unknown>;
+    /** Pre-0.3.0 probe seam (removed from the rc1 remote surface). */
+    probe?(name: string, options?: {
         signal?: AbortSignal;
     }): Promise<unknown>;
 }

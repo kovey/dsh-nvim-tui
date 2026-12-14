@@ -3,6 +3,128 @@
 本文件记录 dsh-nvim-tui 各版本的改动与新增。版本号遵循语义化约定，
 每个版本标签的附注与本表对应条目一致。
 
+## [Unreleased] — dsh 0.3.0-rc.1
+
+### 发布要点
+
+本版将宿主锚点前移到 **dsh 0.3.0-rc.1**：`peerDependencies`（`dsh-agent` / `dsh-llm` /
+`dsh-tools`）与 `engines.dsh` 均为 `>=0.3.0-rc.1 <0.4.0`，`devDependencies` 的 15 个
+`@deepseek-ai/dsh-*` 钉 `0.3.0-rc.1`，`@deepseek-ai/cordis` 对齐 rc.1 的实际依赖
+`~4.2.0`，`engines.node` 改为 `^24.22.3 || >=26.13.1`（与 rc.1 dsh 的 `engines` 逐字一致）；
+`package-lock.json` 已按 Node 24.22.3 重新生成（无 `0.2.2-rc.4` 残留，重跑幂等）。
+TUI 启动时新增 **Node 版本 guard**：dsh 启动器自己不会拒绝旧 Node，TUI 在 `apply()` 里
+检查 `process.versions.node`，低于 `^24.22.3 || >=26.13.1` 时向 stderr 输出当前版本与
+`nvm use 24.22.3` 提示并 exit 1（`--help` / `--version` 不受影响）。
+rc.4 → rc.1 的 TUI 消费面 breaking 已适配并保留旧宿主回退：`tools.schemas(agent)` →
+`tools.getAll(scope)`（`/mcp` 工具清单）、`sessionProjections` /
+`sessionProjectionCache.cachedSnapshot` → `sessionProjections.getProjectionsFromCache(...)`
+（`/sessions` 持久化标题）；`/mcp probe` 对齐到 rc.1 的 Remote 入口
+`probeFromClient(name, signal)`（回退旧 `probe(name, { signal })`）。Node 24.22.3 的
+node:zlib 行为变化（截断 zstd 帧从返回空 buffer 改为抛 `Z_BUF_ERROR`）也已处理：只把
+`Z_BUF_ERROR` 归为 torn → `empty`，其它解压错误仍是 `unreadable`。隔离前缀下的最小
+profile（`@deepseek-ai/dsh-base@0.3.0-rc.1` + `dsh-nvim-tui` 打包产物，peer 全绑 rc.1）
+headless 启动冷/热各一次均 exit 0（`dsh --version` = `0.3.0-rc.1`）。版本号尚未 bump：
+`package.json`、`package-lock.json`、`src/kernel/app.ts` 的 `BUILD_VERSION` 仍是 `0.6.11`，
+发布时统一。
+
+**本版不声称**：没有做 rc.1 真机模型对话（隔离 `DSH_HOME` 无 API key）；没有在 rc.1
+宿主上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke（新增 smoke 是结构化
+桩，历史真机基线仍是更早的 rc 版本）；完整 profile 未在 rc.1 上验证；Web / Desktop 专属
+功能（代码审阅页、Web 远程、会话状态面板与已读未读、DeepSeek 导入、语音/朗读、Web 插件
+市场 Discover 页、Timeline、`/side` 右侧栏、IM/连接器、Office 预览、桌面更新）不支持；
+`@` 插件引用未实现。
+
+### Breaking 适配（rc.4 → rc.1）
+
+- **工具注册表**：`@deepseek-ai/dsh-tools` 删除 `ToolsService.schemas` / `definitions` /
+  `executable` / `resolve`，新增 `get` / `getAll` / `include` / `setRoot` / `setHosts`。
+  `src/commands/commands/mcp.ts` 新增结构类型 `ToolRegistryRead` 与 `toolNamesOf()`：
+  优先 `getAll(scope)`（rc.1），回退 `schemas(agent)`（旧宿主），都没有时返回空列表。
+  `/mcp`、`/mcp tools`、`/mcp resources` 的 MCP 工具枚举都走这一入口；`tui_command` 的
+  单参数 `tools.register(defineTool(...))` 在 rc.1 签名下仍兼容。
+- **投影缓存 / 会话标题**：`cachedSnapshot` 从 `SessionProjectionCache` 与
+  `SessionProjectionRegistry` 删除（连同 `checkpoint` / `restore` / `restoreFloor` /
+  `viewCheckpoint` / `hydrate`、`evaluateState` 等），解码后的零 I/O 读取改为
+  `sessionProjections.getProjectionsFromCache(header, ['title'], { acceptLowerFormatVersion: true })`。
+  新增 `src/sessions/projection-title.ts`（`cachedSessionTitle()`）：先读 rc.1 面，再回退
+  旧 `cachedSnapshot(header, ['title'])`，都读不到时由调用方保留 `header.title` 兜底；
+  每步 fail-soft。`src/sessions/index.ts` 的 `refreshHistory` 同时传入
+  `sessionProjections` 与 `sessionProjectionCache`。
+- **MCP probe 入口对齐**：`src/kernel/agent-extra-types.ts` 的 `McpManagerService` 把
+  `probeFromClient` 与旧 `probe` 都声明为可选；`src/commands/commands/mcp.ts` 的
+  `probeServer()` 优先 `probeFromClient(name, signal)`（rc.1 的 Remote 实现入口，调用方
+  持有取消信号），回退旧 `probe(name, { signal })`，两者都无时报「宿主不支持 MCP probe」
+  走既有 catch，不崩溃。注意：`probe` 方法在 rc.4 与 rc.1 服务上都存在，这**不是**删除性
+  breaking，而是把 TUI 调用对齐到宿主 Remote seam。
+- **会话 / 代理 / 子代理 / 工作树 / LLM（调用形状不变，已核对 rc.1 声明）**：
+  `dsh-session` 的 `Session` / `SessionStore` 由 class 改为 interface、`ctx.sessions` 改由
+  `dsh-session-store` 提供、`sessions.fork()` 删除（TUI `/fork` 走 `agents.create` + `seed`
+  + `inheritedEventCount` + `meta.isSeeded`，不调用被删方法；session 格式版本仍是 4）；
+  `dsh-agent` 的 `Agent` / `AgentHandle` / `AgentOptions` 形状未变（新增
+  `CreateAgentOptions.parentSource`、`createFromData`、`foldConsumedWorkForEvent`，
+  `meta.origin` 放宽为 `SessionOrigin`）；`dsh-subagent` 的 `prompt` 请求/回执未变（新增
+  `capacityOf` / `selectModel` / `selectModelByUser`，TUI 未接入）；`list_agents` 的模型
+  工具结果改为 `{ running, limit, agents }`（TUI 不消费该工具；`/subagents` 走
+  `subagents.listChildren` + 父日志 `subagent/catalog` 兜底）；`dsh-experimental-worktree`
+  的 `create` / `restore` 未变（新增 `fetch`、`enter` / `exit`、`EnteredWorktree`、
+  `WorktreeError` 等增量，TUI `/worktree` 未接入新入口）；`dsh-llm` 的 `LlmService` 方法
+  保留并新增，`LlmResolvedModelInfo` 逐字相同，TUI 的三个运行时 import
+  （`createUserMessage` / `createToolResultMessage` / `BlockAssembler`）在 rc.1 上仍可用。
+  逐项 diff 见 [docs/RC1-ADAPTATION.md](./docs/RC1-ADAPTATION.md)。
+
+### Node.js / zstd
+
+- **Node 版本启动 guard（新增）**：`src/kernel/node-version.ts` 提供纯 helper
+  `nodeVersionSupported(v)`（按 dsh 0.3.0-rc.1 的 `engines.node`：`^24.22.3 || >=26.13.1`
+  —— 24.x 从 24.22.3 起支持、25.x 不支持、26.x 从 26.13.1 起支持、27+ 支持，无法解析的
+  版本 fail closed）与 `nodeVersionRejection(v)`（当前版本 + `nvm use 24.22.3` 提示）。
+  `src/index.ts` 的 `apply()` 在 `--help` / `--version` / 未知参数处理之后、
+  `createApp` / boot 之前检查 `process.versions.node`：不支持时向 stderr 写入清晰提示并
+  `exit(1)` 后 `return`。背景：dsh 启动器自己不拒绝旧 Node（Node 24.18 下 `dsh --version`
+  仍 exit 0），此前 TUI 会在旧 Node 上静默进入 rc.1 宿主。
+- `src/kernel/session-health.ts`：Node 24.22.3 起，带有效魔数的截断 zstd 帧解压会抛
+  `Z_BUF_ERROR: unexpected end of file`（Node 24.18 返回空 buffer）。`checkSessionLog`
+  现在只把 `code === 'Z_BUF_ERROR'` 归为 torn → `empty`；非 zstd 内容、校验/长度损坏等
+  其它错误仍为 `unreadable`。
+- `scripts/smoke.ts`：新增 Node 版本 guard 边界断言（24.18.0 / 24.22.2 / 25.0.0 / 26.13.0
+  拒绝，24.22.3 / 26.13.1 / 27.0.0 接受，含 `v` 前缀与不可解析输入的 fail closed），以及
+  rc.1 宿主形状用例（`tools` 只有 `getAll`、`mcpManager` 只有 `probeFromClient`）、
+  标题投影三代用例（rc.1 `getProjectionsFromCache` / rc.4 `cachedSnapshot` / header 兜底，
+  含 rc.1 的 cache 只有 `checkpointRowsForHeader` 也不影响）、以及非 zstd 内容 →
+  `unreadable` 的对照断言（证明不是把所有解压错误都吞成 torn）。
+
+### TUI 支持 / 不支持（rc.1 口径）
+
+- **TUI 可承载（既有入口在 rc.1 上继续可用）**：`/mcp` 的 MCP 管理（状态 / 重启 / 探测）
+  与工具发现、`/worktree` 的工作树创建/列出/恢复/diff、`/subagents` 与 `/team` 的子代理
+  目录/续聊与共享任务板；以上不新增 Web 页面。
+- **不支持（Web / Desktop 专属，不伪装）**：代码审阅页、Web 远程（二维码登录 / 私密
+  登录链接 / owner 批准的浏览器配对）、会话状态面板与已读未读提醒、DeepSeek 官网会话
+  导入、语音输入、朗读、Web 插件市场 Discover 页（`plugin_market` 工具）、Timeline、
+  `/side` 右侧栏、IM 连接器（飞书 / 企业微信 / 钉钉等）与 MCP 连接器 UI、Office 预览
+  （Desktop 原生只读 / Web 侧栏文档预览）、Desktop 更新渠道。TUI 的 `/market` 是本地
+  插件管理，不等于 Web Discover 页。
+- **未实现**：`@` 插件引用（TUI 输入框的 `@` 只补全文件与 `@session`）。
+
+### 验证
+
+| 命令 | exit | 证据（本地诊断产物，位于 `node_modules/.probe-030rc1/`，不入库） |
+|------|------|------|
+| `npm run build`（Node 24.22.3） | 0 | `evidence/build-rc1.log` |
+| `npm run check`（Node 24.22.3） | 0 | `evidence/check-rc1.log`、`evidence/nodeguard/check-rc1-nodeguard.log`（双 tsconfig + arch-check + 79 ops） |
+| `npm test`（Node 24.22.3） | 0 | `evidence/smoke-rc1.log`、`evidence/nodeguard/smoke-node24.22.3.log`（`SMOKE PASS`，含 rc.1 形状 / 标题投影 / zstd / node guard 断言） |
+| `bash scripts/standards-check.sh --quiet` | 0 | `evidence/standards-rc1.log`、`evidence/nodeguard/standards-rc1-nodeguard.log`（WARN：仅既有的 4000 文件扫描上限，无新增/恶化） |
+| Node guard 运行时：rc.1 宿主 + Node 24.18 | 1 | `evidence/nodeguard/rc1-node24.18-err.log`（stderr 含 `v24.18.0` 与 `nvm use 24.22.3`，未进入宿主） |
+| Node guard 运行时：rc.1 宿主 + Node 24.22.3 | 0 | `evidence/nodeguard/rc1-dump-node24.22.3.txt`（新 tarball 覆盖最小 profile 后 headless 启动 exit 0） |
+| `tsc -p node_modules/.probe-030rc1/tsconfig.rc1.json --noEmit` | 0 | `evidence/rc1-src-tsc.log`（src 对 rc.1 声明 0 输出） |
+| `tsc -p node_modules/.probe-030rc1/tsconfig.conformance-adapted.rc1.json` | 0 | `evidence/conformance-adapted-rc1.log` |
+| rc.1 隔离宿主最小 profile headless 启动 | 0（冷/热各一次） | `evidence/runtime/cold-run/exit-code.txt`、`warm-run/` |
+
+- 仓库根 `node_modules` 仍是旧版（`0.2.2-rc.1`，未执行 `npm ci`），lock 已锁 `0.3.0-rc.1`：
+  `build/check/test` 是「既有旧声明 + 结构适配」下跑的，rc.1 类型由 probe tsconfig 单独
+  证明，rc.1 运行时由隔离 profile（打包 tarball + `dsh-base@0.3.0-rc.1`）证明；真正
+  `npm ci` 后应重跑 `build/check/test`。
+
 ## [v0.6.11] — 2026-12-11
 
 ### 发布要点

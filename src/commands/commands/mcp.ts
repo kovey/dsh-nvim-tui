@@ -11,6 +11,14 @@ import type { App } from '../../kernel/app.js'
 
 interface McpRow { id?: string; config?: Record<string, unknown>; name?: string }
 
+/** Tool-registry reads across the 0.3.0 break: rc1's `getAll(scope)` replaced
+ *  `schemas(agent)`. Structural (the service arrives through `app.svc`), so a
+ *  host may publish either face. */
+interface ToolRegistryRead {
+  getAll?: (scope?: unknown) => ReadonlyArray<{ name: string }>
+  schemas?: (agent: unknown) => Array<{ name: string }>
+}
+
 const redact = (value: unknown): string => {
   try {
     const text = JSON.stringify(value)
@@ -73,7 +81,7 @@ export const mcpCommand = async (app: App, a?: string): Promise<void> => {
     const name = arg.slice('probe '.length).trim()
     if (name === '') { app.notice(t('用法: /mcp probe <server>')); return }
     try {
-      const result = await manager.probe(name, { signal: AbortSignal.timeout(30_000) })
+      const result = await probeServer(manager, name, AbortSignal.timeout(30_000))
       const text = JSON.stringify(result, null, 2)
       const lines = text === undefined ? [String(result)] : text.split('\n')
       await app.luaCall('require("dsh_tui").show_lines_float(...)', [tf('MCP probe: {0}', [name]), lines])
@@ -82,7 +90,7 @@ export const mcpCommand = async (app: App, a?: string): Promise<void> => {
     }
     return
   }
-  const names = new Set(tools.schemas(rec.handle.agent).map((s) => s.name))
+  const names = new Set(toolNamesOf(tools, rec.handle.agent))
   const byServer = new Map<string, string[]>()
   for (const name of names) {
     if (!name.startsWith('mcp__')) continue
@@ -157,4 +165,20 @@ export function installMcpCommand(app: App): void {
     args: [{ kind: 'oneof', values: ['tools', 'config', 'resources', 'status'], hint: t('restart/probe 后接 server 名') }],
     fn: (a?: string) => mcpCommand(app, a),
   }])
+}
+
+/** Visible tool names across the 0.3.0 API break: prefer rc1's
+ *  `getAll(scope)`, fall back to `schemas(agent)` on older hosts. */
+const toolNamesOf = (tools: ToolRegistryRead, agent: unknown): string[] => {
+  if (typeof tools.getAll === 'function') return tools.getAll(agent).map((tool) => tool.name)
+  if (typeof tools.schemas === 'function') return tools.schemas(agent).map((schema) => schema.name)
+  return []
+}
+
+/** Probe one server across the same break: rc1 added
+ *  `probeFromClient(name, signal)`; older hosts only take `probe(name, opts)`. */
+const probeServer = async (manager: McpManagerService, name: string, signal: AbortSignal): Promise<unknown> => {
+  if (typeof manager.probeFromClient === 'function') return manager.probeFromClient(name, signal)
+  if (typeof manager.probe === 'function') return manager.probe(name, { signal })
+  throw new Error(t('宿主不支持 MCP probe'))
 }
