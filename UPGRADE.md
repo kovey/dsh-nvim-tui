@@ -20,7 +20,7 @@
 
 | 你的现状 | 读这一节 |
 |---|---|
-| nvim-tui v0.6.11（宿主 0.2.2-rc.4） | [v0.6.11 → 下一版（dsh 0.3.0-rc.1 适配；宿主锚点前移）](#v0611--下一版dsh-030-rc1-适配宿主锚点前移) |
+| nvim-tui v0.6.11（宿主 0.2.2-rc.4） | [v0.6.11 → v0.7.0（dsh 0.3.0-rc.1 适配；宿主锚点前移）](#v0611--v070dsh-030-rc1-适配宿主锚点前移) |
 | nvim-tui v0.6.10（宿主 0.2.2-rc.4） | [v0.6.10 → v0.6.11（approval 多行 reason / unavailable 修复；宿主不变）](#v0610--v0611approval-多行-reason--unavailable-修复宿主不变) |
 | nvim-tui v0.6.9（宿主 0.2.2-rc.4） | [v0.6.9 → v0.6.10（feed 生命周期修复；宿主不变）](#v069--v0610feed-生命周期修复宿主不变) |
 | nvim-tui v0.6.8（宿主 0.2.2-rc.4） | [v0.6.8 → v0.6.9（pi-ai 嵌套 models 修复；宿主不变）](#v068--v069pi-ai-嵌套-models-修复宿主不变) |
@@ -56,7 +56,7 @@
 
 ---
 
-## v0.6.11 → 下一版（dsh 0.3.0-rc.1 适配；宿主锚点前移）
+## v0.6.11 → v0.7.0（dsh 0.3.0-rc.1 适配；宿主锚点前移）
 
 > **结论先行**：宿主锚点前移 **dsh `0.2.2-rc.4` → `0.3.0-rc.1`**（`peerDependencies` 与
 > `engines.dsh` 均为 `>=0.3.0-rc.1 <0.4.0`），**Node 要求提高到
@@ -71,8 +71,10 @@
 > peer 全绑 rc.1）在 rc.1 宿主上 headless 启动冷/热各一次 exit 0；**没有**做真机模型对话，
 > 也**没有**在 rc.1 上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke；
 > 完整 profile 未在 rc.1 上验证。Web / Desktop 专属页面不属 TUI。逐项差异与支持矩阵见
-> [docs/RC1-ADAPTATION.md](./docs/RC1-ADAPTATION.md)。版本号尚未 bump：工作区当前仍是
-> `0.6.11`，发布时统一。
+> [docs/RC1-ADAPTATION.md](./docs/RC1-ADAPTATION.md)。本版以 **v0.7.0** 发布，版本号已统一：
+> `package.json`、`package-lock.json`、`src/kernel/app.ts` 的 `BUILD_VERSION` 均为 `0.7.0`；
+> 适配内容与隔离 profile 验证产物是在 bump 前的 `0.6.11` 工作树上完成的（打包产物里的
+> banner 因此显示 `0.6.11`），功能面与本版一致。
 
 ```bash
 # 1) 升级 Node（24.x 需 >=24.22.3；26.x 需 >=26.13.1；验证在 Node 24.22.3 上完成）
@@ -83,7 +85,7 @@ npm i -g @deepseek-ai/dsh@0.3.0-rc.1
 dsh --version   # 期望 0.3.0-rc.1
 
 # 3) 升级插件（git/tag 依赖只能用 add 带新 ref 重写；tag 以实际发布为准）
-dsh plugin --profile <name> add "kovey/dsh-nvim-tui#<下一版 tag>"
+dsh plugin --profile <name> add "kovey/dsh-nvim-tui#v0.7.0"
 dsh --profile <name>
 ```
 

@@ -3,7 +3,7 @@
 本文件记录 dsh-nvim-tui 各版本的改动与新增。版本号遵循语义化约定，
 每个版本标签的附注与本表对应条目一致。
 
-## [Unreleased] — dsh 0.3.0-rc.1
+## [v0.7.0] — 2026-12-14
 
 ### 发布要点
 
@@ -23,9 +23,10 @@ rc.4 → rc.1 的 TUI 消费面 breaking 已适配并保留旧宿主回退：`to
 node:zlib 行为变化（截断 zstd 帧从返回空 buffer 改为抛 `Z_BUF_ERROR`）也已处理：只把
 `Z_BUF_ERROR` 归为 torn → `empty`，其它解压错误仍是 `unreadable`。隔离前缀下的最小
 profile（`@deepseek-ai/dsh-base@0.3.0-rc.1` + `dsh-nvim-tui` 打包产物，peer 全绑 rc.1）
-headless 启动冷/热各一次均 exit 0（`dsh --version` = `0.3.0-rc.1`）。版本号尚未 bump：
-`package.json`、`package-lock.json`、`src/kernel/app.ts` 的 `BUILD_VERSION` 仍是 `0.6.11`，
-发布时统一。
+headless 启动冷/热各一次均 exit 0（`dsh --version` = `0.3.0-rc.1`）。本版作为 **v0.7.0** 发布，
+版本号已统一：`package.json`、`package-lock.json`、`src/kernel/app.ts` 的 `BUILD_VERSION`
+均为 `0.7.0`（`npm version 0.7.0 --no-git-tag-version`；适配内容本身在 `0.6.11` 工作树上完成，
+验证产物也由该工作树构建，见 [docs/RC1-ADAPTATION.md](./docs/RC1-ADAPTATION.md)）。
 
 **本版不声称**：没有做 rc.1 真机模型对话（隔离 `DSH_HOME` 无 API key）；没有在 rc.1
 宿主上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke（新增 smoke 是结构化

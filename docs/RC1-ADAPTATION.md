@@ -20,8 +20,8 @@
   [RC4-ADAPTATION.md](./RC4-ADAPTATION.md)）
 - Node 要求：`^24.22.3 || >=26.13.1`（与 rc.1 dsh 的 `engines` 逐字一致；本次验证全部在
   Node **24.22.3** 上完成）
-- 被测 TUI：`dsh-nvim-tui` `0.6.11`（工作区 `build` 后 `npm pack` 的打包产物；版本号尚未
-  bump，适配内容随下一版发布）
+- 被测 TUI：`dsh-nvim-tui` `0.6.11`（工作区 `build` 后 `npm pack` 的打包产物；验证在 bump 前的
+  `0.6.11` 工作树上完成，适配内容随 **v0.7.0** 发布）
 - 隔离 probe：`node_modules/.probe-030rc1/`（本地诊断产物，被 `.gitignore` 忽略，不入库）
 
 ## 支持范围
@@ -336,5 +336,5 @@ launcher 的行为。
   TUI 的 `/market`、`/preview`、`/diff`、`/changes` 各有既有语义，不等于这些 Web/Desktop
   页面。
 - **`@` 插件引用未实现**：TUI 输入框的 `@` 只补全文件与 `@session`，不要写成支持。
-- **版本号尚未 bump**：`package.json` / `package-lock.json` / `src/kernel/app.ts` 的
-  `BUILD_VERSION` 仍是 `0.6.11`；发布时统一，本文件不替代发布说明。
+- **版本号已统一为 v0.7.0**：`package.json` / `package-lock.json` / `src/kernel/app.ts` 的
+  `BUILD_VERSION` 均为 `0.7.0`（`npm version 0.7.0 --no-git-tag-version`）；本文件不替代发布说明。
