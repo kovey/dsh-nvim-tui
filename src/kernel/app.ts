@@ -15,6 +15,7 @@
  * @module dsh-nvim-tui/app
  */
 import type { WorkingDirectoryService } from './types.js'
+import type { QuestionsEntry, QuestionsResolve, UserQuestionsService } from './question-timeout.js'
 import { appendFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -129,6 +130,7 @@ export interface ServiceMap {
   schedule: ScheduleService
   terminals: TerminalService
   dynamicCordisRunner: DynamicCordisService
+  userQuestions: UserQuestionsService // rc.3 blocking-timeout surface; absent on older hosts
 }
 
 /**
@@ -250,14 +252,6 @@ export interface WorkflowRun {
 export interface ApprovalEntry {
   req: ApprovalRequest
   settle: (outcome: string) => void
-  cancelled?: boolean
-}
-
-/** One queued user-question waterfall. */
-export interface QuestionsEntry {
-  questions: unknown[]
-  resolve: (v: { answers: unknown[] }) => void
-  reject: (e: Error) => void
   cancelled?: boolean
 }
 
@@ -434,7 +428,7 @@ export interface AppSlices {
      *  loaded yet). Guards the reload so switching sessions does not leak one
      *  conversation's decisions into another's `/approvals`. */
     readonly approvalHistoryFor: string | null
-    readonly questionsResolve: { resolve: (v: { answers: unknown[] }) => void; reject: (e: Error) => void } | null
+    readonly questionsResolve: QuestionsResolve | null
     /** Queue for CONCURRENT user-question waterfalls (same head/tail split). */
     readonly questionsQueue: QuestionsEntry[]
     enqueueApproval: (e: ApprovalEntry) => void
@@ -461,7 +455,7 @@ export interface AppSlices {
     settlePicker: (value: string | null) => void
     /** Teardown: settle the active picker and every queued one as cancelled. */
     drainPickers: () => void
-    setQuestions: (r: { resolve: (v: { answers: unknown[] }) => void; reject: (e: Error) => void } | null) => void
+    setQuestions: (r: QuestionsResolve | null) => void
     settleQuestions: (answers: unknown[]) => void
     rejectQuestions: (reason?: string) => void
     setDirSettle: (fn: ((picked: string | null) => void) | null) => void

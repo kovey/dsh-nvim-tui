@@ -3,13 +3,92 @@
 本文件记录 dsh-nvim-tui 各版本的改动与新增。版本号遵循语义化约定，
 每个版本标签的附注与本表对应条目一致。
 
+## [Unreleased] — dsh 0.3.0-rc.3
+
+### 发布要点
+
+本版把依赖锚点前移到 **dsh 0.3.0-rc.3**：`devDependencies` 的 14 个 `@deepseek-ai/dsh-*` 钉
+`0.3.0-rc.3`、`@deepseek-ai/cordis` 对齐 rc.3 的实际依赖 `~4.2.1`（共 15 个 `@deepseek-ai/*`）；
+`peerDependencies`
+（`dsh-agent` / `dsh-llm` / `dsh-tools`）与 `engines.dsh` **保持 `>=0.3.0-rc.1 <0.4.0`**
+（同时兼容 rc.1 与 rc.3 宿主），`engines.node` 不变 `^24.22.3 || >=26.13.1`（与 rc.3 dsh 的
+`engines` 逐字一致）；`package-lock.json` 按 Node 24.22.3 重生成：只有 26 个 `@deepseek-ai/*`
+条目变化（`tar` / `@types/node` 等其它依赖零漂移），重跑幂等，`npm ci` 校验 exit 0。
+rc.1 → rc.3 对 TUI 消费面**没有 breaking**：devDependencies 的 14 个 `@deepseek-ai/dsh-*` +
+`cordis`（15 个 `@deepseek-ai/*`）中 13 个 `lib/`（含 `lib/types/`）与 rc.1 逐字节一致
+（12 个 `dsh-*` + `cordis` 4.2.0 → 4.2.1），`@deepseek-ai/dsh-tools` 与
+`@deepseek-ai/dsh-session-projection` 只有**注释**改动（文档链接路径）——API 适配**零改动**。
+本版唯一的新功能改动是接入 rc.3 的
+**user-questions 阻塞超时 UI**：带 `timeout.id` 的提问显示 `超时倒计时: m:ss` 与 `[h] 保持`，
+按 `h` 调 `holdTimeout(agent, id)`，宿主确认（返回 `true`）才显示「已保持（不会超时）」；
+回答 / 取消 / 请求 abort 停止 watcher，**超时到期 / 请求 abort 时静默关闭提问浮窗**（不再停在
+`0:00` 直到用户按 Esc，也不会误发 `dsh-questions-cancelled` 去结算下一个队首）；宿主没有
+`userQuestions` 服务 / `watchTimeout`、请求不带 `agent`（无法 watch）、或 `holdTimeout` 缺失
+时降级为旧界面（不崩，也不显示无法兑现的 `[h]` 提示 / 键位）；无 `timeout` 的旧请求界面与
+行为完全不变。
+隔离前缀下的最小 profile
+（`@deepseek-ai/dsh-base@0.3.0-rc.3` + `dsh-nvim-tui` 打包产物，peer 全绑 rc.3 / cordis 4.2.1）
+headless 启动 exit 0（`dsh --version` = `0.3.0-rc.3`），rc.3 path-mapped 类型检查 exit 0。
+版本号尚未 bump：`package.json`、`package-lock.json`、`src/kernel/app.ts` 的 `BUILD_VERSION`
+仍是 `0.7.0`，发布时统一。
+
+**本版不声称**：没有做 rc.3 真机模型对话（隔离 `DSH_HOME` 无 API key）；没有在 rc.3 宿主上
+逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke（这些包 `lib/` 逐字节一致只能
+证明 API 没变，不能当成「在 rc.3 上跑过」）；完整 profile 未在 rc.3 上验证；**没有**在 rc.3 上
+亲测 CUA 工具；user-questions 超时 UI 只在 fake 宿主服务 + headless nvim 的 smoke 上验证过，
+**没有**在真实 rc.3 宿主上驱动 `ask({ timeoutMs })` 的端到端超时 / hold。
+
+### rc.1 → rc.3 变化（TUI 消费面）
+
+- **CUA（电脑操作）默认启用，但不是 TUI 功能**：rc.3 退役可选实验 bundle
+  `@deepseek-ai/dsh-cua-bundle`，把 CUA 折进 Web 组合 `@deepseek-ai/dsh-web-app` 的
+  `cua.patch.yml`（内置 `ui-cua` 设置行，`enabled` 默认 **true**，外加 `cua-runtime` group）；
+  旧 profile 由 `dsh-app-boot` 的 `migrateCuaBundle()` 迁移补写 `ui-cua.config.enabled: true`。
+  CUA 的**实时预览**（自动化窗口画面）、**窗口边框 / 虚拟指针动画**（`dsh-cua-animations`
+  原生 overlay + Web 偏好开关）、**应用授权倒计时**（`approvalTimeoutMs`，默认 30000，只在挂
+  `ui-cua` 的 Web / Desktop 组合里生效）、Plugins → Computer use 设置页、首次使用引导与
+  Session panel 的 Computer use 活动行都是 **Web / Desktop / 原生面，TUI 不支持也不伪装**；
+  最小 TUI profile（`dsh-base` + `dsh-nvim-tui`）不挂 `ui-cua`，因此没有 CUA 运行时与开关。
+  CUA 的**工具本体通用支持**：`cua` / `cua_run_code` 就是普通工具调用，TUI 走通用工具卡 /
+  PTC 子调用渲染，没有特判、也没有 CUA 专属 UI；没有在 rc.3 上亲测 CUA 工具。
+- **`@deepseek-ai/dsh-user-questions` 新增阻塞超时（增量 API）**：`user-questions/request`
+  的请求类型变成联合——旧分支 `wait?: { callId, timed? }` 形状与语义**完全不变**，新分支
+  `timeout: { id }` 由宿主在 `ask()` 收到正的 `timeoutMs` 时下发；新增
+  `watchTimeout(agent, id, signal)`（只观察、不暂停计时：首帧 `{ remainingMs }`，hold 时
+  `{ held: true }`，请求结算或观察方 abort 时收流，已结束的请求不发任何帧）、
+  `holdTimeout(agent, id)`（永久取消超时、问题仍可回答，返回 `false` 表示 deadline 不归该
+  agent 或问题已结束）、类型 `QuestionTimeoutId` / `QuestionTimeoutEvent` 与错误码
+  `ASK_TIMED_OUT` / `BAD_TIMEOUT`。**TUI 侧接入（本版新增）**：请求带 `timeout.id` **且带
+  `agent`** 时调 `userQuestions.watchTimeout(agent, id, signal)`，浮窗第一行显示
+  `超时倒计时: m:ss`（按首帧 `remainingMs` 本地递减）、页脚追加 `[h] 保持`；按 `h` 发
+  `dsh-questions-hold` → `holdTimeout(agent, id)`，返回 `true` 才切到「已保持（不会超时）」
+  并去掉 `[h]`（返回 `false` 不误报）；回答 / 取消 / 请求 `signal` abort / 队列丢弃时 abort
+  watcher；**超时到期 / 请求 abort 取消的是队首时，runner 先调 `questions_close_silent()`
+  静默关闭浮窗再推进队列**（不发 answered / cancelled 通知，避免结算下一个队首；正常回答 /
+  取消仍由浮窗自己关闭，不重复静默关闭）；`userQuestions` 服务或 `watchTimeout` 缺失、方法
+  抛错、请求不带 `agent`（无法 watch）时**不设置 timeout 状态**——降级为旧界面（不崩，也不
+  显示无效的 `[h]` 提示与键位）；`holdTimeout` 缺失时只显示倒计时、不给 `[h]`；不带 `timeout`
+  的旧请求不启动 watcher、`show_questions` 单参数调用、行 / 页脚 / 键位完全不变。smoke 用
+  fake 宿主服务 + 真实队列 ops + headless nvim 覆盖（**没有**在真实 rc.3 宿主上驱动
+  `ask({ timeoutMs })` 端到端超时）。
+- **其它**：`dsh-tool-registry-native` 的 `apply(ctx, config?)` 新增可选
+  `Config { allow?: string[] }`（按名字限定 root 能声明 / 执行的工具）；`dsh-agent-loop` 的
+  `agents` 配置从 `never`（配置即校验失败）改成「启动时忽略 + 每 load 警告一次」；
+  `dsh-official-bundles` 新增 `cua-mcp` profile 模板（`@deepseek-ai/dsh-cua-mcp`）并把
+  `dsh-experimental-auto-review` 从 More 列表挪到 Extension 列表。TUI 都不直接消费。
+- **包清单**：`@deepseek-ai/dsh-cua-bundle` 退役（rc.1 包集 390 → rc.3 包集 389 个
+  `@deepseek-ai/*`，378 个 `dsh-*` 全 `0.3.0-rc.3`）；`cordis-plugin-*` 1.2.1 / timer 1.3.1、
+  `cosmokit` 1.10.1、`schemastery` 3.20.1 随 cordis 4.2.1 一起前移。
+
+逐项差异、支持矩阵与未覆盖项见 [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)。
+
 ## [v0.7.0] — 2026-12-14
 
 ### 发布要点
 
 本版将宿主锚点前移到 **dsh 0.3.0-rc.1**：`peerDependencies`（`dsh-agent` / `dsh-llm` /
-`dsh-tools`）与 `engines.dsh` 均为 `>=0.3.0-rc.1 <0.4.0`，`devDependencies` 的 15 个
-`@deepseek-ai/dsh-*` 钉 `0.3.0-rc.1`，`@deepseek-ai/cordis` 对齐 rc.1 的实际依赖
+`dsh-tools`）与 `engines.dsh` 均为 `>=0.3.0-rc.1 <0.4.0`，`devDependencies` 的 14 个
+`@deepseek-ai/dsh-*` 钉 `0.3.0-rc.1`（共 15 个 `@deepseek-ai/*`，含 `cordis`），`@deepseek-ai/cordis` 对齐 rc.1 的实际依赖
 `~4.2.0`，`engines.node` 改为 `^24.22.3 || >=26.13.1`（与 rc.1 dsh 的 `engines` 逐字一致）；
 `package-lock.json` 已按 Node 24.22.3 重新生成（无 `0.2.2-rc.4` 残留，重跑幂等）。
 TUI 启动时新增 **Node 版本 guard**：dsh 启动器自己不会拒绝旧 Node，TUI 在 `apply()` 里

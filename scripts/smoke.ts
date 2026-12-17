@@ -60,6 +60,9 @@ import { installSessions } from '../lib/sessions/index.js'
 import { childRows, singleLineLabel, subagentsCommand } from '../lib/subagents/commands/subagents.js'
 import { installSubagents } from '../lib/subagents/index.js'
 import { wireHostEvents } from '../lib/kernel/host-events.js'
+import { registerHostEventHandlers, registerNotifications } from '../lib/commands/core.js'
+import { questionTimeoutPayload } from '../lib/kernel/question-timeout.js'
+import { installQuestionsQueue } from '../lib/commands/questions-timeout.js'
 import { dispatchNvimNotification } from '../lib/kernel/rpc.js'
 import { disposeLiveSession, modelRefFor } from '../lib/sessions/services.js'
 import { serializeSessionLog } from '../lib/kernel/session-log.js'
@@ -1700,6 +1703,125 @@ description:
   assert.equal(answers[0]?.selected?.[0], 'B', 'single-select answer')
   assert.deepEqual(answers[1]?.selected, ['x'], 'multi-select answer')
   assert.equal(answers[1]?.custom, '自定义反馈', 'custom free-text answer is included')
+
+  // 9d2. rc.3 user-questions timeout (AC-003 / AC-004, TC-004..TC-006): the
+  // countdown row ticks from the host's remainingMs, `h` sends
+  // dsh-questions-hold, `{held:true}` switches to 已保持（不会超时）, and a
+  // request without timeout keeps the exact pre-rc.3 float.
+  const showTimedQuestion = () => lua(`require("dsh_tui").show_questions({
+    { id = "qt1", question = "超时提问？", options = { { label = "是" }, { label = "否" } } },
+  }, { remainingMs = 65000, held = false, canHold = true })`, [])
+  await showTimedQuestion()
+  let tfloat = await lua('return require("dsh_tui")._float', [])
+  let tlines = await nvim.request('nvim_buf_get_lines', [tfloat.buf, 0, -1, false])
+  log('timeout lines:', JSON.stringify(tlines))
+  assert.equal(tlines[0], '超时倒计时: 1:05', 'timed question shows the countdown row first')
+  await assertFooter('[h] 保持', 'questions timeout')
+  const tmaps = await lua(`local out = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_keymap(require("dsh_tui")._float.buf, "n")) do
+      table.insert(out, m.lhs)
+    end
+    return out`, [])
+  assert.ok(tmaps.includes('h'), 'timed question maps h to hold')
+  await assertModeN('questions timeout')
+  await nvim.input('h')
+  hit = await waitNote('dsh-questions-hold')
+  assert.ok(hit !== null, 'h sends dsh-questions-hold to the runner (TC-005)')
+  await lua('require("dsh_tui").questions_set_timeout(...)', [{ held: true, canHold: true }])
+  tlines = await nvim.request('nvim_buf_get_lines', [tfloat.buf, 0, -1, false])
+  assert.equal(tlines[0], '已保持（不会超时）', 'held switches the row to 已保持（不会超时）')
+  const heldFooter = await footerState()
+  assert.equal(String(heldFooter.text).includes('[h]'), false, 'held drops the [h] hint from the footer')
+  await lua('require("dsh_tui").questions_cancel()', [])
+  await waitNote('dsh-questions-cancelled')
+  // the countdown ticks down locally (no further runner push needed)
+  await lua(`require("dsh_tui").show_questions({
+    { id = "qt2", question = "倒计时？", options = { { label = "好" } } },
+  }, { remainingMs = 2500, held = false, canHold = true })`, [])
+  tfloat = await lua('return require("dsh_tui")._float', [])
+  tlines = await nvim.request('nvim_buf_get_lines', [tfloat.buf, 0, -1, false])
+  assert.equal(tlines[0], '超时倒计时: 0:03', 'a 2.5s deadline renders 0:03 (ceil)')
+  let ticked = ''
+  for (let i = 0; i < 60; i++) {
+    tlines = await nvim.request('nvim_buf_get_lines', [tfloat.buf, 0, -1, false])
+    if (String(tlines[0]).includes('0:02')) { ticked = String(tlines[0]); break }
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  assert.equal(ticked, '超时倒计时: 0:02', 'the countdown ticks down locally')
+  await lua('require("dsh_tui").questions_cancel()', [])
+  await waitNote('dsh-questions-cancelled')
+  // legacy request (no timeout argument): old rows, old footer, no h key
+  await lua(`require("dsh_tui").show_questions({
+    { id = "qt3", question = "旧式提问？", options = { { label = "好" } } },
+  })`, [])
+  const lfloat = await lua('return require("dsh_tui")._float', [])
+  const llines = await nvim.request('nvim_buf_get_lines', [lfloat.buf, 0, -1, false])
+  assert.deepEqual(llines, ['Q1/1: 旧式提问？', '', '▸ ○ 好'], 'no-timeout request keeps the old rows (no countdown line)')
+  const lfooter = await footerState()
+  assert.equal(String(lfooter.text).includes('[h]'), false, 'no-timeout request keeps the old footer')
+  const lmaps = await lua(`local out = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_keymap(require("dsh_tui")._float.buf, "n")) do
+      table.insert(out, m.lhs)
+    end
+    return out`, [])
+  assert.equal(lmaps.includes('h'), false, 'no-timeout float has no h key')
+  await lua('require("dsh_tui").questions_cancel()', [])
+  await waitNote('dsh-questions-cancelled')
+
+  // 9d3. R1: timeout expiry / request abort closes the questions float silently
+  // (`questions_close_silent`): no answered/cancelled notify (those settle the
+  // NEXT queue head), only a questions float is closed, and a stale timeout
+  // frame cannot resurrect it. `canHold=false` (watch alive, no holdTimeout) and
+  // the no-watcher degrade payload keep NO `[h]` hint / NO `h` key.
+  await showTimedQuestion()
+  assert.ok((await lua('return require("dsh_tui")._float.win', [])) !== null, 'timed float is open before the silent close')
+  drainNotes('dsh-questions-answered')
+  drainNotes('dsh-questions-cancelled')
+  await lua('require("dsh_tui").questions_close_silent()', [])
+  assert.equal(await lua('return require("dsh_tui")._float.win', []), null, 'questions_close_silent closes the questions float')
+  await new Promise((r) => setTimeout(r, 120))
+  assert.equal(notes.filter((n) => n.method === 'dsh-questions-answered' || n.method === 'dsh-questions-cancelled').length, 0, 'questions_close_silent emits neither answered nor cancelled')
+  await lua('require("dsh_tui").questions_set_timeout(...)', [{ remainingMs: 5000, held: false, canHold: true }])
+  assert.equal(await lua('return require("dsh_tui")._float.win', []), null, 'a stale timeout frame never reopens a silently closed float')
+  // only a questions float is closed (kind guard, like approval_close_silent)
+  await lua('require("dsh_tui").show_approval(...)', [{ toolName: 'bash', reason: 'silent-close probe' }])
+  await lua('require("dsh_tui").questions_close_silent()', [])
+  assert.equal(await lua('return require("dsh_tui")._float.kind', []), 'approval', 'questions_close_silent leaves a non-questions float alone')
+  await lua('require("dsh_tui").approval_close_silent()', [])
+  // canHold=false: countdown renders, but there is NO [h] hint and NO h key.
+  await lua(`require("dsh_tui").show_questions({
+    { id = "qt4", question = "无 hold？", options = { { label = "好" } } },
+  }, { remainingMs = 4000, held = false, canHold = false })`, [])
+  const noHoldFloat = await lua('return require("dsh_tui")._float', [])
+  const noHoldLines = await nvim.request('nvim_buf_get_lines', [noHoldFloat.buf, 0, -1, false])
+  assert.equal(noHoldLines[0], '超时倒计时: 0:04', 'canHold=false still shows the countdown row')
+  assert.equal(String((await footerState()).text).includes('[h]'), false, 'canHold=false drops the [h] hint')
+  const noHoldMaps = await lua(`local out = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_keymap(require("dsh_tui")._float.buf, "n")) do
+      table.insert(out, m.lhs)
+    end
+    return out`, [])
+  assert.equal(noHoldMaps.includes('h'), false, 'canHold=false maps no h key')
+  await lua('require("dsh_tui").questions_cancel()', [])
+  await waitNote('dsh-questions-cancelled')
+  // no-agent / no-watch degrade payload ({held=false, canHold=false}, no
+  // remainingMs): the pre-rc.3 float — no countdown row, no [h], no h key.
+  await lua(`require("dsh_tui").show_questions({
+    { id = "qt5", question = "无超时？", options = { { label = "好" } } },
+  }, { held = false, canHold = false })`, [])
+  const degradeFloat = await lua('return require("dsh_tui")._float', [])
+  const degradeLines = await nvim.request('nvim_buf_get_lines', [degradeFloat.buf, 0, -1, false])
+  assert.deepEqual(degradeLines, ['Q1/1: 无超时？', '', '▸ ○ 好'], 'without a watcher the float keeps the legacy rows (no countdown)')
+  assert.equal(String((await footerState()).text).includes('[h]'), false, 'without a watcher the footer has no [h] hint')
+  const degradeMaps = await lua(`local out = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_keymap(require("dsh_tui")._float.buf, "n")) do
+      table.insert(out, m.lhs)
+    end
+    return out`, [])
+  assert.equal(degradeMaps.includes('h'), false, 'without a watcher there is no h key')
+  await lua('require("dsh_tui").questions_cancel()', [])
+  await waitNote('dsh-questions-cancelled')
+  log('questions silent close / canHold=false / no-watcher UI ok')
 
   // 9e. picker
   await lua(`require("dsh_tui").show_picker("选择", { { label = "m1", value = "model-a" }, { label = "m2", value = "model-b" } })`, [])
@@ -5615,6 +5737,259 @@ description:
     const count2 = await lua(`local S=require("dsh_tui.state"); local b=${qchat.chatBuf}; vim.api.nvim_buf_call(b, function() vim.fn.setpos("'<", {0,0,0,0}); vim.fn.setpos("'>", {0,0,0,0}) end); vim.api.nvim_win_set_cursor(${qchat.chatWin}, {1,0}); return require("dsh_tui").quote_selection()`, [])
     assert.equal(count2, 1, 'quote falls back to the current chat line')
     await lua('require("dsh_tui").fill_input("")', [])
+  }
+
+  // rc.3 user-questions timeout — runner side (AC-003 / AC-004,
+  // TC-004..TC-009): the host handler + the dsh-questions-hold notification
+  // against a fake `userQuestions` service, wired to the REAL question queue
+  // ops (installQuestionsQueue) so abort/settle semantics are production ones.
+  // The nvim side (countdown row, `h`, 已保持, legacy float, silent close) is
+  // asserted in steps 9d2/9d3 above.
+  {
+    const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    type QTimeout = { held: boolean; canHold?: boolean | undefined; remainingMs?: number | undefined; deadlineAt?: number | undefined }
+    type QEntry = {
+      questions: unknown[]
+      resolve: (v: { answers: unknown[] }) => void
+      reject: (e: Error) => void
+      cancelled?: boolean | undefined
+      timeout?: QTimeout | undefined
+      hold?: (() => boolean) | undefined
+    }
+    const handlers = new Map<string, (...args: unknown[]) => unknown>()
+    const setCalls: QTimeout[] = []
+    const showCalls: Array<unknown[]> = []
+    const luaLog: string[] = []
+    const watchCalls: Array<{ agent: unknown; id: unknown; signal: AbortSignal; inbox: Array<Record<string, unknown>> }> = []
+    const holdCalls: Array<{ agent: unknown; id: unknown }> = []
+    let holdAnswer = true
+    let mode: 'ok' | 'empty' | 'none' | 'throwing' = 'ok'
+    const userQuestions = {
+      watchTimeout: (agent: unknown, id: unknown, signal: AbortSignal) => {
+        const inbox: Array<Record<string, unknown>> = []
+        watchCalls.push({ agent, id, signal, inbox })
+        return (async function* () {
+          while (!signal.aborted) {
+            const next = inbox.shift()
+            if (next !== undefined) { yield next; continue }
+            await delay(5)
+          }
+        })()
+      },
+      holdTimeout: (agent: unknown, id: unknown) => {
+        holdCalls.push({ agent, id })
+        return holdAnswer
+      },
+    }
+    const throwing = {
+      watchTimeout: () => { throw new Error('watchTimeout exploded') },
+      holdTimeout: () => { throw new Error('holdTimeout exploded') },
+    }
+    const head: { value: null | { resolve: (v: { answers: unknown[] }) => void; reject: (e: Error) => void; entry: QEntry } } = { value: null }
+    // Only the head slot + queue are state here: enqueueQuestions / abortQuestions
+    // / settleQuestions / rejectQuestions come from installQuestionsQueue below.
+    const agent = {
+      get questionsResolve() { return head.value },
+      set questionsResolve(v) { head.value = v },
+      questionsQueue: [] as QEntry[],
+    }
+    const current = () => {
+      assert.ok(head.value !== null, 'a question entry is the head')
+      return head.value
+    }
+    const settle = (answers: unknown[]) => {
+      const r = current()
+      head.value = null
+      r.resolve({ answers })
+    }
+    const closeCalls = () => luaLog.filter((c) => c.includes('questions_close_silent')).length
+    const fake = {
+      slices: { agent, runtime: { disposed: false, hostDisposers: [] as Array<() => void> } },
+      runtimeCtx: { on: (name: string, fn: (...args: unknown[]) => unknown) => { handlers.set(name, fn); return () => {} } },
+      svc: (name: string) => {
+        if (name !== 'userQuestions' || mode === 'none') return undefined
+        if (mode === 'empty') return {}
+        return mode === 'throwing' ? throwing : userQuestions
+      },
+      luaCall: async (code: string, args?: unknown[]) => {
+        const text = String(code)
+        luaLog.push(text)
+        if (text.includes('show_questions')) showCalls.push(args ?? [])
+        if (text.includes('questions_set_timeout')) setCalls.push((args?.[0] ?? {}) as QTimeout)
+        return null
+      },
+      guard: (_label: string, fn: () => unknown) => () => fn(),
+      exitDiag: () => {},
+      notice: () => {},
+    }
+    installQuestionsQueue(fake as never)
+    registerHostEventHandlers()
+    registerNotifications()
+    wireHostEvents(fake as never)
+    const request = handlers.get('user-questions/request')
+    assert.ok(typeof request === 'function', 'user-questions/request host handler is registered')
+    const ask = (payload: Record<string, unknown>) => request!(payload, () => 'next') as Promise<unknown>
+    const agentRef = { id: 'agent-1' }
+
+    // TC-004: a timed request starts one watcher with (agent, id, signal).
+    const ac1 = new AbortController()
+    const p1 = ask({ questions: [{ id: 'q1', question: '继续？', options: [] }], agent: agentRef, timeout: { id: 't-1' }, signal: ac1.signal })
+    await delay(20)
+    assert.equal(current().entry.timeout?.canHold, true, 'timed entry carries a timeout state')
+    assert.equal(showCalls.at(-1)?.length, 2, 'timed request opens the float WITH a timeout payload')
+    assert.equal((showCalls.at(-1)?.[1] as QTimeout | undefined)?.canHold, true, 'the initial float payload carries canHold')
+    assert.equal(watchCalls.length, 1, 'timed request starts exactly one watcher (TC-004)')
+    assert.equal(watchCalls[0]?.agent, agentRef, 'watchTimeout receives the request agent')
+    assert.equal(watchCalls[0]?.id, 't-1', 'watchTimeout receives timeout.id')
+    assert.equal(watchCalls[0]?.signal instanceof AbortSignal, true, 'watchTimeout receives an AbortSignal')
+    assert.equal(questionTimeoutPayload(current().entry.timeout as QTimeout)['held'], false, 'initial payload is not held')
+    watchCalls[0]!.inbox.push({ remainingMs: 65000 })
+    await delay(40)
+    assert.ok(setCalls.length >= 1, 'a watchTimeout frame pushes questions_set_timeout to Lua')
+    assert.equal(setCalls.at(-1)?.held, false, 'remainingMs frame keeps held=false')
+    const shownMs = setCalls.at(-1)?.remainingMs ?? 0
+    assert.ok(shownMs > 60000 && shownMs <= 65000, 'payload carries the remaining ms')
+
+    // TC-005: h → holdTimeout true → the float switches to held.
+    await dispatchNvimNotification(fake as never, 'dsh-questions-hold', [])
+    assert.deepEqual(holdCalls.at(-1), { agent: agentRef, id: 't-1' }, 'h calls holdTimeout(agent, id)')
+    assert.equal(current().entry.timeout?.held, true, 'holdTimeout true marks the entry held')
+    assert.equal(setCalls.at(-1)?.held, true, 'held state is pushed to the float')
+    // Normal answer = the Lua float closes itself and notifies
+    // dsh-questions-answered → settleQuestions: NO extra silent close (R1).
+    const closesBeforeAnswer = closeCalls()
+    await dispatchNvimNotification(fake as never, 'dsh-questions-answered', [[{ id: 'q1', selected: [] }]])
+    await p1
+    await delay(20)
+    assert.equal(watchCalls[0]?.signal.aborted, true, 'answering aborts the watcher (TC-008)')
+    assert.equal(closeCalls(), closesBeforeAnswer, 'normal answer path does NOT silent-close (the float already closed)')
+
+    // TC-009: holdTimeout false must NOT show 已保持.
+    holdAnswer = false
+    const ac2 = new AbortController()
+    const p2 = ask({ questions: [{ id: 'q2', question: '继续？' }], agent: agentRef, timeout: { id: 't-2' }, signal: ac2.signal })
+    await delay(20)
+    watchCalls[1]!.inbox.push({ remainingMs: 30000 })
+    await delay(40)
+    const pushesBefore = setCalls.length
+    await dispatchNvimNotification(fake as never, 'dsh-questions-hold', [])
+    assert.deepEqual(holdCalls.at(-1), { agent: agentRef, id: 't-2' }, 'hold still calls holdTimeout for the live request')
+    assert.equal(setCalls.length, pushesBefore, 'holdTimeout false pushes no held state (TC-009)')
+    assert.notEqual(current().entry.timeout?.held, true, 'holdTimeout false leaves the entry unheld')
+    // cancel via the nvim notification → reject + watcher abort (TC-008); the
+    // Lua float already closed itself for the cancel → no extra silent close.
+    const closesBeforeCancel = closeCalls()
+    await dispatchNvimNotification(fake as never, 'dsh-questions-cancelled', [])
+    await p2.catch(() => undefined)
+    await delay(20)
+    assert.equal(watchCalls[1]?.signal.aborted, true, 'cancelling aborts the watcher (TC-008)')
+    assert.equal(closeCalls(), closesBeforeCancel, 'normal cancel path does NOT silent-close')
+
+    // caller abort (= rc.3 deadline expiry: the host closes ASK_TIMED_OUT and
+    // aborts the request signal) → abortQuestions → watcher stops AND the head
+    // float is closed silently (R1: it used to sit at 0:00 until Esc).
+    const ac3 = new AbortController()
+    const p3 = ask({ questions: [{ id: 'q3', question: '继续？' }], agent: agentRef, timeout: { id: 't-3' }, signal: ac3.signal })
+    await delay(20)
+    const closesBeforeAbort = closeCalls()
+    ac3.abort()
+    await p3.catch(() => undefined)
+    await delay(20)
+    assert.equal(watchCalls[2]?.signal.aborted, true, 'a request-signal abort stops the watcher (TC-008)')
+    assert.equal(closeCalls(), closesBeforeAbort + 1, 'aborting the head calls questions_close_silent (R1)')
+    assert.equal(luaLog.at(-1), 'require("dsh_tui").questions_close_silent()', 'the silent close is the last luaCall')
+
+    // R1 ordering + queue split: aborting the HEAD closes silently BEFORE
+    // advanceQuestions opens the next head; aborting a QUEUED entry leaves the
+    // head's float alone.
+    const ac4 = new AbortController()
+    const ac5 = new AbortController()
+    const ac6 = new AbortController()
+    const p4 = ask({ questions: [{ id: 'q8', question: '队首？' }], agent: agentRef, timeout: { id: 't-8' }, signal: ac4.signal })
+    const p5 = ask({ questions: [{ id: 'q9', question: '下一个？' }], agent: agentRef, timeout: { id: 't-9' }, signal: ac5.signal })
+    const p6 = ask({ questions: [{ id: 'q10', question: '被取消的排队项？' }], agent: agentRef, timeout: { id: 't-10' }, signal: ac6.signal })
+    await delay(20)
+    assert.equal((current().entry.questions[0] as { id?: string }).id, 'q8', 'the first queued request is the head')
+    const closesQueued = closeCalls()
+    const showsQueued = showCalls.length
+    ac6.abort()
+    await p6.catch(() => undefined)
+    await delay(20)
+    assert.equal(closeCalls(), closesQueued, 'aborting a QUEUED entry does not close the head float')
+    assert.equal(showCalls.length, showsQueued, 'aborting a queued entry opens no float')
+    assert.equal((current().entry.questions[0] as { id?: string }).id, 'q8', 'the head survives a queued abort')
+    const logBeforeAdvance = luaLog.length
+    ac4.abort()
+    await p4.catch(() => undefined)
+    await delay(20)
+    assert.equal(closeCalls(), closesQueued + 1, 'aborting the head after a queued abort still closes once')
+    const tail = luaLog.slice(logBeforeAdvance)
+    const closeAt = tail.findIndex((c) => c.includes('questions_close_silent'))
+    const nextShowAt = tail.findIndex((c, i) => i > closeAt && c.includes('show_questions'))
+    assert.ok(closeAt >= 0 && nextShowAt > closeAt, 'the silent close runs BEFORE the next head float opens')
+    assert.equal(showCalls.at(-1)?.length, 2, 'the promoted timed head carries its own timeout payload')
+    assert.equal((current().entry.questions[0] as { id?: string }).id, 'q9', 'the next queued request becomes the head')
+    const closesAfterAdvance = closeCalls()
+    await dispatchNvimNotification(fake as never, 'dsh-questions-answered', [[{ id: 'q9', selected: [] }]])
+    await p5
+    await delay(20)
+    assert.equal(closeCalls(), closesAfterAdvance, 'answering the promoted head does not silent-close again')
+
+    // timeout.id WITHOUT an agent: nothing to watch → no timeout state at all
+    // (no countdown / no [h] / canHold=false), show_questions stays one-arg and
+    // h is a no-op.
+    const watchersNoAgent = watchCalls.length
+    const holdsNoAgent = holdCalls.length
+    const showsNoAgent = showCalls.length
+    const pNoAgent = ask({ questions: [{ id: 'q7', question: '无 agent？' }], timeout: { id: 't-7' } })
+    await delay(20)
+    assert.equal(watchCalls.length, watchersNoAgent, 'no agent: no watcher is started')
+    assert.equal(current().entry.timeout, undefined, 'no agent: no timeout state → no countdown / no canHold')
+    assert.equal(current().entry.hold, undefined, 'no agent: no hold callback')
+    assert.equal(showCalls.length, showsNoAgent + 1, 'no agent: the float still opens')
+    assert.equal(showCalls.at(-1)?.length, 1, 'no agent: show_questions gets NO timeout payload (legacy float, no [h])')
+    await dispatchNvimNotification(fake as never, 'dsh-questions-hold', [])
+    assert.equal(holdCalls.length, holdsNoAgent, 'no agent: h is a no-op')
+    settle([{ id: 'q7', selected: [] }])
+    await pNoAgent
+
+    // TC-006: a legacy request (no timeout) starts no watcher and no timeout UI.
+    const watchersBefore = watchCalls.length
+    const holdsBefore = holdCalls.length
+    const legacy = ask({ questions: [{ id: 'q4', question: '旧形状？' }], agent: agentRef })
+    await delay(20)
+    assert.equal(watchCalls.length, watchersBefore, 'no-timeout request starts no watcher (TC-006)')
+    assert.equal(current().entry.timeout, undefined, 'no-timeout entry has no timeout state')
+    assert.equal(showCalls.at(-1)?.length, 1, 'no-timeout request keeps the one-arg show_questions')
+    await dispatchNvimNotification(fake as never, 'dsh-questions-hold', [])
+    assert.equal(holdCalls.length, holdsBefore, 'h is a no-op for a no-timeout request')
+    settle([{ id: 'q4', selected: [] }])
+    await legacy
+
+    // TC-007: missing service / missing methods / throwing host methods all
+    // degrade instead of crashing.
+    const modes: Array<[string, 'none' | 'empty']> = [['no userQuestions service', 'none'], ['empty service object', 'empty']]
+    for (const [label, svcMode] of modes) {
+      mode = svcMode
+      const watchersAtDegrade: number = watchCalls.length
+      const p = ask({ questions: [{ id: 'q5', question: '降级？' }], agent: agentRef, timeout: { id: 't-5' } })
+      await delay(20)
+      assert.equal(watchCalls.length, watchersAtDegrade, `${label}: no watcher is started`)
+      assert.equal(current().entry.timeout, undefined, `${label}: no timeout UI state is set`)
+      assert.equal(showCalls.at(-1)?.length, 1, `${label}: show_questions gets no timeout payload`)
+      await dispatchNvimNotification(fake as never, 'dsh-questions-hold', [])
+      settle([{ id: 'q5', selected: [] }])
+      await p
+    }
+    mode = 'throwing'
+    const pThrow = ask({ questions: [{ id: 'q6', question: '抛错？' }], agent: agentRef, timeout: { id: 't-6' } })
+    await delay(20)
+    assert.equal(current().entry.timeout, undefined, 'throwing watchTimeout leaves NO timeout state (no [h] / canHold)')
+    await dispatchNvimNotification(fake as never, 'dsh-questions-hold', [])
+    assert.notEqual(current().entry.timeout?.held, true, 'throwing holdTimeout never claims held')
+    settle([{ id: 'q6', selected: [] }])
+    await pThrow
+    log('questions timeout fake-host checks: watcher/hold/abort/silent-close/no-agent/degrade ok')
   }
 
   log('SMOKE PASS')

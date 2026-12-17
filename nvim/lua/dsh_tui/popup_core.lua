@@ -4,6 +4,85 @@ local S = require('dsh_tui.state')
 local I = require('dsh_tui.input')
 local P = {}
 
+-- ===========================================================================
+-- user-questions timeout (dsh 0.3.0-rc.3): the host's `watchTimeout` stream
+-- reports one initial `remainingMs` (then `{held:true}` once held). The float
+-- ticks the countdown locally from that deadline and `h` asks the runner to
+-- call `holdTimeout`. Without a timeout state the question float is exactly
+-- the pre-rc.3 one (no extra row, no `[h]` hint, no key).
+-- ===========================================================================
+local qTimer = nil
+
+local function uv_now()
+  return (vim.uv or vim.loop).now()
+end
+
+local function stop_q_timer()
+  if qTimer == nil then return end
+  local handle = qTimer
+  qTimer = nil
+  pcall(function() handle:stop() end)
+  pcall(function() handle:close() end)
+end
+
+local function format_countdown(ms)
+  local secs = math.max(0, math.ceil(ms / 1000))
+  return string.format('%d:%02d', math.floor(secs / 60), secs % 60)
+end
+
+--- Start (or restart) the 250ms tick that keeps the visible countdown honest.
+--- Timer callbacks run in the fast context: the redraw is scheduled.
+local function start_q_timer(st)
+  stop_q_timer()
+  local uv = vim.uv or vim.loop
+  local timer = uv.new_timer()
+  if timer == nil then return end
+  qTimer = timer
+  timer:start(250, 250, vim.schedule_wrap(function()
+    if qTimer ~= timer then
+      pcall(function() timer:stop() end)
+      pcall(function() timer:close() end)
+      return
+    end
+    local active = S.float.kind == 'questions' and S.float.state == st
+    local t = active and st.timeout or nil
+    if t == nil or t.held or t.deadline == nil then
+      stop_q_timer()
+      return
+    end
+    local left = t.deadline - uv.now()
+    if left <= 0 then
+      t.remainingMs = 0
+      stop_q_timer()
+    else
+      t.remainingMs = left
+    end
+    P.redraw_questions()
+  end))
+end
+
+local function question_remaining_ms(st)
+  local t = st and st.timeout
+  if t == nil or t.held then return nil end
+  if t.deadline ~= nil then
+    local left = t.deadline - uv_now()
+    if left < 0 then left = 0 end
+    t.remainingMs = left
+    return left
+  end
+  return t.remainingMs
+end
+
+--- The countdown row: `超时倒计时: 1:05`, or `已保持（不会超时）` after a hold.
+local function question_timeout_line(st)
+  local t = st and st.timeout
+  if t == nil then return nil end
+  if t.held then return '已保持（不会超时）' end
+  local ms = question_remaining_ms(st)
+  if ms == nil then return nil end
+  return '超时倒计时: ' .. format_countdown(ms)
+end
+
 --- Edit keys a read-only surface must silence (normal-mode entries plus the
 --- in-place editors: join, case toggles, increments, insert-at-position).
 local EDIT_KEYS = {
@@ -153,6 +232,7 @@ function P.close_float(notify_replaced)
     end
   end
   P.detach_footer()
+  stop_q_timer()
   if S.float.win and vim.api.nvim_win_is_valid(S.float.win) then
     pcall(vim.api.nvim_win_close, S.float.win, true)
   end
@@ -318,7 +398,8 @@ function P.approval_close_silent()
 end
 
 --- User questions. questions: { {id, question, detail, header, options: {{label, description}}, multiSelect} }.
-function P.show_questions(questions)
+--- timeout (optional, rc.3): { remainingMs = <ms>, held = <bool>, canHold = <bool> }.
+function P.show_questions(questions, timeout)
   local qs = {}
   for _, q in ipairs(questions or {}) do
     local opts = {}
@@ -337,6 +418,7 @@ function P.show_questions(questions)
   P.open_float({ '…' }, { width = 80, title = '用户提问' })
   S.float.kind = 'questions'
   S.float.state = { questions = qs, qIdx = 1, optIdx = 1, selected = {}, custom = {}, optRows = {} }
+  if type(timeout) == 'table' then P.questions_set_timeout(timeout) end
   P.redraw_questions()
   local function install()
     local buf = S.float.buf
@@ -349,8 +431,51 @@ function P.show_questions(questions)
     P.float_key(buf, '<CR>', 'require("dsh_tui").question_advance()')
     P.float_key(buf, '<C-e>', 'require("dsh_tui").question_custom()')
     P.float_key(buf, '<Esc>', 'require("dsh_tui").questions_cancel()')
+    if S.float.state and S.float.state.timeout ~= nil and S.float.state.timeout.canHold then
+      P.float_key(buf, 'h', 'require("dsh_tui").questions_hold()')
+    end
   end
   install()
+end
+
+--- rc.3 timeout update pushed by the runner (`questions_set_timeout`): the
+--- initial state may arrive with `show_questions` or later from `watchTimeout`
+--- frames (`{ remainingMs }` then `{ held: true }`). No question float open →
+--- ignored (a stale push must never resurrect a closed float).
+function P.questions_set_timeout(timeout)
+  if S.float.kind ~= 'questions' or S.float.state == nil then return end
+  if type(timeout) ~= 'table' then return end
+  local st = S.float.state
+  local prev = st.timeout or {}
+  local t = { held = timeout.held == true, canHold = timeout.canHold == true or prev.canHold == true }
+  if t.held then
+    stop_q_timer()
+  elseif type(timeout.remainingMs) == 'number' then
+    local ms = math.max(0, timeout.remainingMs)
+    t.remainingMs = ms
+    t.deadline = uv_now() + ms
+    start_q_timer(st)
+  elseif prev.deadline ~= nil then
+    t.remainingMs = prev.remainingMs
+    t.deadline = prev.deadline
+    start_q_timer(st)
+  end
+  st.timeout = t
+  if S.float.buf and t.canHold then
+    P.float_key(S.float.buf, 'h', 'require("dsh_tui").questions_hold()')
+  end
+  P.redraw_questions()
+end
+
+--- `h` in the question float: ask the runner to call `holdTimeout`. The float
+--- only switches to 已保持 once the host confirms (a false answer is ignored).
+function P.questions_hold()
+  if S.float.kind ~= 'questions' or S.float.state == nil then return end
+  local t = S.float.state.timeout
+  if t == nil or t.held or not t.canHold then return end
+  if S.channel then
+    vim.rpcnotify(S.channel, 'dsh-questions-hold')
+  end
 end
 
 function P.redraw_questions()
@@ -365,6 +490,10 @@ function P.redraw_questions()
     return
   end
   local lines = {}
+  local timeoutLine = question_timeout_line(st)
+  if timeoutLine then
+    table.insert(lines, timeoutLine)
+  end
   if q.header then
     table.insert(lines, q.header)
   end
@@ -390,9 +519,13 @@ function P.redraw_questions()
     table.insert(lines, '（无选项，回车继续）')
   end
   local nextLabel = (st.qIdx == #st.questions and '确认' or '下一题')
+  local timeoutHint = ''
+  if st.timeout and st.timeout.canHold and not st.timeout.held then
+    timeoutHint = '  [h] 保持'
+  end
   local footerText = q.multiSelect and ('[Space] 选择  [j/k] 移动  [Enter] ' .. nextLabel ..
-    '  [C-e] 自定义  [Esc] 取消')
-    or ('[j/k] 选择  [Enter] ' .. nextLabel .. '  [C-e] 自定义  [Esc] 取消')
+    '  [C-e] 自定义  [Esc] 取消' .. timeoutHint)
+    or ('[j/k] 选择  [Enter] ' .. nextLabel .. '  [C-e] 自定义  [Esc] 取消' .. timeoutHint)
 
   vim.bo[S.float.buf].modifiable = true -- popup buffers are locked otherwise
   vim.api.nvim_buf_set_lines(S.float.buf, 0, -1, false, lines)
@@ -511,6 +644,15 @@ function P.questions_cancel()
   if S.channel then
     vim.rpcnotify(S.channel, 'dsh-questions-cancelled')
   end
+end
+
+--- Close an open questions float WITHOUT emitting dsh-questions-answered /
+--- dsh-questions-cancelled. The Node side calls this when a request is
+--- aborted programmatically (rc.3 deadline expiry / caller signal): either
+--- notify would settle the NEXT queue head instead, and without it the float
+--- sat frozen at `0:00` until the user pressed Esc.
+function P.questions_close_silent()
+  if S.float.kind == 'questions' then P.close_float(false) end
 end
 
 --- Generic picker. items: { {label, value, active} }.

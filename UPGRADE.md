@@ -20,6 +20,7 @@
 
 | 你的现状 | 读这一节 |
 |---|---|
+| nvim-tui v0.7.0（宿主 0.3.0-rc.1） | [v0.7.0 → 下一版（dsh 0.3.0-rc.3 适配；宿主锚点前移）](#v070--下一版dsh-030-rc3-适配宿主锚点前移) |
 | nvim-tui v0.6.11（宿主 0.2.2-rc.4） | [v0.6.11 → v0.7.0（dsh 0.3.0-rc.1 适配；宿主锚点前移）](#v0611--v070dsh-030-rc1-适配宿主锚点前移) |
 | nvim-tui v0.6.10（宿主 0.2.2-rc.4） | [v0.6.10 → v0.6.11（approval 多行 reason / unavailable 修复；宿主不变）](#v0610--v0611approval-多行-reason--unavailable-修复宿主不变) |
 | nvim-tui v0.6.9（宿主 0.2.2-rc.4） | [v0.6.9 → v0.6.10（feed 生命周期修复；宿主不变）](#v069--v0610feed-生命周期修复宿主不变) |
@@ -55,6 +56,84 @@
 | 仅升级宿主 dsh（插件版本不变） | 见下方历史小节 |
 
 ---
+
+## v0.7.0 → 下一版（dsh 0.3.0-rc.3 适配；宿主锚点前移）
+
+> **结论先行**：宿主动作是「可选升级到 **dsh `0.3.0-rc.3`**」：`devDependencies` 的 14 个
+> `@deepseek-ai/dsh-*` 钉 `0.3.0-rc.3`、`@deepseek-ai/cordis` 对齐 rc.3 实际依赖 `~4.2.1`
+> （共 15 个 `@deepseek-ai/*`）；
+> `peerDependencies` 与 `engines.dsh` **保持 `>=0.3.0-rc.1 <0.4.0`**（同时兼容 rc.1 与 rc.3
+> 宿主，仍在用 rc.1 的用户不必被强迫升级），`engines.node` 不变 `^24.22.3 || >=26.13.1`
+> （与 rc.3 dsh 的 `engines` 逐字一致）。rc.1 → rc.3 对 TUI 消费面**没有 breaking**：14 个
+> `@deepseek-ai/dsh-*` + `cordis`（15 个 `@deepseek-ai/*`）中 13 个 `lib/`（含 `lib/types/`）
+> 与 rc.1 逐字节一致（12 个 `dsh-*` + `cordis` 4.2.0 → 4.2.1），`dsh-tools` 与
+> `dsh-session-projection` 只有注释改动——
+> **rc.1 → rc.3 的 API 适配零代码改动**（本版唯一的新功能改动是接入 rc.3 的
+> user-questions 阻塞超时 UI，见下）。rc.3 的可见新功能主要是 **Web / Desktop 的 CUA（电脑操作）默认启用**
+> （`dsh-cua-bundle` 退役、折进 Web 组合 `dsh-web-app` 的 `cua.patch.yml`，`ui-cua` 的
+> `enabled` 默认 true）：CUA 的实时预览、窗口边框 / 虚拟指针动画、应用授权倒计时
+> （`approvalTimeoutMs`）与 Plugins → Computer use 设置页都是 Web / Desktop / 原生 overlay
+> 面，**TUI 不支持也不伪装**；CUA 的工具本体（`cua` / `cua_run_code`）是普通工具调用，走 TUI
+> 通用工具卡。rc.3 新增的 `dsh-user-questions` 阻塞超时（`timeout.id` + `watchTimeout` /
+> `holdTimeout`）TUI 已接入：**带 `timeout.id` 且带 `agent`（能 watch）** 的提问显示
+> `超时倒计时: m:ss` 与 `[h] 保持`，按 `h` 调 `holdTimeout` 并显示「已保持（不会超时）」，
+> 超时到期 / 请求 abort 时 runner 先静默关闭浮窗（`questions_close_silent`）再推进队列；无
+> `timeout` 的旧请求完全不变，无法 watch（无 `agent` / 无 `watchTimeout` / 服务缺失）时不显示
+> 超时 UI 与无效的 `[h]` 键位
+> （smoke 用 fake 宿主 + 真实队列 ops + headless nvim 覆盖；**没有**在 rc.3 宿主上驱动端到端超时）。
+> 隔离前缀的最小 profile
+> （`@deepseek-ai/dsh-base@0.3.0-rc.3` + `dsh-nvim-tui` 打包产物，peer 全绑 rc.3 / cordis
+> 4.2.1）headless 启动 exit 0，rc.3 path-mapped 类型检查 exit 0；**没有**做真机模型对话，
+> 也**没有**在 rc.3 上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力 smoke；完整 profile
+> 未在 rc.3 上验证。逐项差异与支持矩阵见 [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)。
+> 版本号尚未 bump：工作区当前仍是 `0.7.0`，发布时统一。
+
+```bash
+# 1) Node 保持 24.22.3（或 >=26.13.1）：rc.3 与 rc.1 的 engines.node 相同
+node --version
+
+# 2) 升级宿主（显式带版本，别让 latest/next 装成别的 rc）
+npm i -g @deepseek-ai/dsh@0.3.0-rc.3
+dsh --version   # 期望 0.3.0-rc.3
+
+# 3) 升级插件（git/tag 依赖只能用 add 带新 ref 重写；tag 以实际发布为准）
+dsh plugin --profile <name> add "kovey/dsh-nvim-tui#<下一版 tag>"
+dsh --profile <name>
+```
+
+### 需要做什么
+
+- **不必换 Node**：rc.3 与 rc.1 的 `engines.node` 都是 `^24.22.3 || >=26.13.1`；范围外的
+  Node 仍被 TUI 的启动 guard 拒绝（stderr 含当前版本与 `nvm use 24.22.3`，exit 1）。
+- **宿主可选升级到 `0.3.0-rc.3`**：rc.1 宿主仍在 peer / `engines.dsh` 的
+  `>=0.3.0-rc.1 <0.4.0` 范围内；TUI 在 rc.1 上做的适配面（`tools.getAll`、
+  `getProjectionsFromCache`、`probeFromClient`）在 rc.3 **逐字节一致**，升宿主不会改 TUI 行为。
+- **CUA 说明（Web / Desktop 能力，TUI 不提供）**：rc.3 把 `@deepseek-ai/dsh-cua-bundle`
+  退役并折进 Web 组合（`dsh-web-app` 的 `cua.patch.yml`，`ui-cua` 的 `enabled` 默认 true）。
+  Web / Desktop 的旧 profile 若还列着 `dsh-cua-bundle`，rc.3 的 `dsh-app-boot` 会自动迁移成
+  内置 `ui-cua` 行（`config.enabled: true`）—— 那是宿主行为，与 TUI 无关。**最小 TUI profile
+  （`dsh-base` + `dsh-nvim-tui`）不挂 `ui-cua`**，因此 TUI 下没有 CUA 运行时、没有 CUA 开关，
+  也没有预览 / 指针 / 动画 / 授权倒计时（这些只在 Web / Desktop 客户端与原生 overlay 上存在）。
+  CUA 的工具本体（`cua` / `cua_run_code`）是普通工具调用；若你的组合里同时挂了 CUA provider，
+  它们会以通用工具卡出现在 TUI 里 —— **这不等于 TUI 支持 CUA 预览 / 指针 / 动画**。
+- **user-questions 阻塞超时**：rc.3 宿主在 `ask({ timeoutMs })` 时会给
+  `user-questions/request` 下发 `timeout: { id }`，并提供 `watchTimeout` / `holdTimeout`。
+  TUI **已接入**：带 `timeout.id` **且带 `agent`**（能 watch）的提问在浮窗第一行显示
+  `超时倒计时: m:ss`（按首帧 `remainingMs` 本地递减）并在页脚追加 `[h] 保持`；按 `h` 发
+  `dsh-questions-hold` → 调 `holdTimeout(agent, id)`，**只有宿主返回 `true`** 才切到「已保持
+  （不会超时）」（返回 `false` 不误报）；回答 / 取消 / 请求 abort 时停止 watcher，**超时到期 /
+  请求 abort 取消的是队首时 runner 先调 `questions_close_silent()` 静默关闭浮窗（不发
+  answered / cancelled，避免结算下一个队首）再推进队列**；宿主没有 `userQuestions` 服务、
+  `watchTimeout` 缺失、请求不带 `agent`（无法 watch）或方法抛错时不设置 timeout 状态——自动
+  降级为旧界面（不崩，仍可回答 / 取消，也不显示无法兑现的 `[h]` 提示 / 键位）；`holdTimeout`
+  缺失时只显示倒计时不给 `[h]`；**不带 `timeout` 的旧请求形状、显示与键位完全不变**。验证
+  边界：smoke 用 fake 宿主服务 + 真实队列 ops + headless nvim 覆盖（`timeout` 帧 → 倒计时行、
+  `h` → hold 返回 true / false、abort 停 watcher + 静默关浮窗、服务缺失 / 无 agent 降级、
+  正常回答不额外静默关闭、无 timeout 不变），**没有**在真实 rc.3 宿主上驱动
+  `ask({ timeoutMs })` 的端到端真机超时；倒计时由 TUI 本地递减（宿主不周期重推）。
+- **锁文件**：只用 Node 24.22.3 跑 `npm install --package-lock-only`；不要用 `npm ci` 去覆盖
+  本机 `node_modules`（本轮只更新 lock）。锁内 4 处 `0.3.0-rc.1` 字符串都是 root 的
+  `engines.dsh` 与 3 条 `peerDependencies` 范围，不是残留。
 
 ## v0.6.11 → v0.7.0（dsh 0.3.0-rc.1 适配；宿主锚点前移）
 

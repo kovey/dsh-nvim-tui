@@ -97,6 +97,8 @@ const STATE_OWNERS = {
   // implicit) so the guard's ownership map stays the single source of truth:
   // F11 flagged that surface-boundary writes here were invisible to 3c.
   'src/commands/core.ts': new Set(['agent']),
+  // Questions head/queue ops (rc.3 timeout surface: silent close on abort).
+  'src/commands/questions-timeout.ts': new Set(['agent']),
   'src/commands/commands/image.ts': new Set(['agent']),
   'src/subagents/commands/subagents.ts': new Set(['agent']),
   'src/sessions/services.ts': new Set(['sessions']),

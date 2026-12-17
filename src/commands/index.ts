@@ -6,7 +6,8 @@
  *
  * @module dsh-nvim-tui/commands
  */
-import type { AppSlices, WritableSlice, QuestionsEntry } from '../kernel/app.js'
+import type { AppSlices, WritableSlice } from '../kernel/app.js'
+import { installQuestionsQueue } from './questions-timeout.js'
 import type { ApprovalRequest } from '../kernel/types.js'
 import { locale } from '../kernel/i18n.js'
 import { drainPrompts } from '../kernel/prompt.js'
@@ -79,7 +80,6 @@ import { installDifficultyCommand } from './commands/difficulty.js'
 /** Fill the commands module's App slots and register its commands. */
 export { drainPendingInput } from './core.js'
 
-/** Fill the commands module's App slots and register its commands. */
 export function installCommands(app: App): void {
   // -- agent domain ops (cross-domain consumers mutate agent state ONLY
   //    through these; owner keeps the writable view) --
@@ -182,60 +182,9 @@ export function installCommands(app: App): void {
     active?.(null)
     for (const start of pending) start()
   }
-  A.setQuestions = (r) => { A.questionsResolve = r }
-  const showQuestionsFloat = (e: QuestionsEntry): void => {
-    if (app.slices.runtime.disposed) return
-    void app.luaCall('require("dsh_tui").show_questions(...)', [e.questions]).catch(() => {
-      if (A.questionsResolve?.resolve === e.resolve) {
-        A.questionsResolve = null
-        e.reject(new Error('no UI'))
-        advanceQuestions()
-      }
-    })
-  }
-  const advanceQuestions = (): void => {
-    while (A.questionsQueue.length > 0) {
-      const next = A.questionsQueue.shift()!
-      if (next.cancelled === true) continue
-      A.questionsResolve = { resolve: next.resolve, reject: next.reject }
-      showQuestionsFloat(next)
-      return
-    }
-  }
-  A.settleQuestions = (answers) => {
-    const r = A.questionsResolve
-    A.questionsResolve = null
-    r?.resolve({ answers })
-    advanceQuestions()
-  }
-  A.rejectQuestions = (reason = 'UI torn down') => {
-    const r = A.questionsResolve
-    A.questionsResolve = null
-    r?.reject(new Error(reason))
-    advanceQuestions()
-  }
-  A.enqueueQuestions = (e) => {
-    if (A.questionsResolve === null && A.questionsQueue.length === 0) {
-      A.questionsResolve = { resolve: e.resolve, reject: e.reject }
-      showQuestionsFloat(e)
-    } else {
-      A.questionsQueue.push(e)
-    }
-  }
-  A.abortQuestions = (e) => {
-    e.cancelled = true
-    e.reject(new Error('cancelled by caller'))
-    if (A.questionsResolve?.resolve === e.resolve) {
-      A.questionsResolve = null
-      advanceQuestions()
-    }
-  }
-  A.drainQuestions = () => {
-    A.questionsResolve?.reject(new Error('UI torn down'))
-    A.questionsResolve = null
-    for (const e of A.questionsQueue) e.reject(new Error('UI torn down'))
-    A.questionsQueue.length = 0
-  }
+  // Questions float + FIFO queue ops live with the rc.3 timeout surface
+  // (commands/questions-timeout.ts): head abort closes the float silently.
+  installQuestionsQueue(app)
   A.setDirSettle = (fn) => { A.dirSettle = fn }
   A.resolveDirPicker = (picked) => { const fn = A.dirSettle; A.dirSettle = null; fn?.(picked) }
   /** Release the temporary background live session a rename target owns.
@@ -304,7 +253,6 @@ export function installCommands(app: App): void {
     dirSettle: null,
   })
 
-  // -- core services this module owns (moved out of createApp, I1) --
   // -- core services this module owns (moved out of createApp, I1) --
 
   app.slices.agent.followup = (rec, text, images) => followup(app, rec, text, images)

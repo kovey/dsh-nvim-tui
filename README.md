@@ -46,9 +46,9 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
 
 | 依赖 | 要求 | 说明 |
 |---|---|---|
-| [dsh](https://www.npmjs.com/package/@deepseek-ai/dsh) | `>=0.3.0-rc.1 <0.4.0` | 已实测 0.3.0-rc.1 隔离宿主上的 headless 启动（`dsh --version` = `0.3.0-rc.1`，exit 0）：**最小 profile（`@deepseek-ai/dsh-base@0.3.0-rc.1` + `dsh-nvim-tui` 打包产物）下 peer 全绑定 rc.1**（`@deepseek-ai/cordis` 4.2.0），冷/热启动均 exit 0；TUI 消费面的 breaking 已适配并在 smoke 中用 rc.1 形状固定（见下）；**没有**做真实模型对话，也**没有**在 rc.1 上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke（历史真机基线仍是更早的 rc 版本）；完整 profile 未在 rc.1 上验证；0.2.2 及更早系列不再声明兼容（历史记录见 [docs/RC4-ADAPTATION.md](./docs/RC4-ADAPTATION.md)） |
+| [dsh](https://www.npmjs.com/package/@deepseek-ai/dsh) | `>=0.3.0-rc.1 <0.4.0` | 已实测 **0.3.0-rc.3** 隔离宿主上的 headless 启动（`dsh --version` = `0.3.0-rc.3`，exit 0）：**最小 profile（`@deepseek-ai/dsh-base@0.3.0-rc.3` + `dsh-nvim-tui` 打包产物）下 peer 全绑定 rc.3**（`@deepseek-ai/cordis` 4.2.1），rc.3 path-mapped 类型检查 exit 0；`devDependencies` 的 14 个 `@deepseek-ai/dsh-*` 钉 `0.3.0-rc.3`、`@deepseek-ai/cordis` 对齐 `~4.2.1`（共 15 个 `@deepseek-ai/*`），`peerDependencies` 与 `engines.dsh` 仍声明 `>=0.3.0-rc.1 <0.4.0`（兼容 rc.1+ 宿主）；rc.1 → rc.3 对 TUI 消费面**无 breaking**（只有注释改动，见 [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)），rc.3 新增的 user-questions 阻塞超时 UI 已在 TUI 落地（`timeout.id` 倒计时 + `h` 保持，超时到期 / 请求 abort 静默关闭浮窗；无 timeout 或无法 watch 时不显示超时 UI，见下）；**没有**做真实模型对话，也**没有**在 rc.3 上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke（历史真机基线仍是更早的 rc 版本）；完整 profile 未在 rc.3 上验证；0.2.2 及更早系列不再声明兼容（历史记录见 [docs/RC4-ADAPTATION.md](./docs/RC4-ADAPTATION.md)） |
 | [Neovim](https://neovim.io) | 0.9+（推荐 0.10+） | 0.10+ 完整体验（输入框四边框、弹窗提示嵌入边框）；0.9 可运行但降级 |
-| Node.js | `^24.22.3 \|\| >=26.13.1` | 跟随 dsh 0.3.0-rc.1 的 `engines` 要求（逐字一致）；旧 Node 不在支持范围，验证在 Node 24.22.3 上完成；**TUI 启动时主动检查 Node 版本**（`src/kernel/node-version.ts`），不在范围内会在创建 App / boot 之前向 stderr 打印当前版本与 `nvm use 24.22.3` 提示并以 exit 1 退出（`--help` / `--version` 不受影响）；Node 24.22.3 起截断的 zstd 帧解压抛 `Z_BUF_ERROR`，TUI 已把该情况归为 torn → `empty` |
+| Node.js | `^24.22.3 \|\| >=26.13.1` | 跟随 dsh 0.3.0-rc.1 / rc.3 的 `engines` 要求（逐字一致）；旧 Node 不在支持范围，验证在 Node 24.22.3 上完成；**TUI 启动时主动检查 Node 版本**（`src/kernel/node-version.ts`），不在范围内会在创建 App / boot 之前向 stderr 打印当前版本与 `nvm use 24.22.3` 提示并以 exit 1 退出（`--help` / `--version` 不受影响）；Node 24.22.3 起截断的 zstd 帧解压抛 `Z_BUF_ERROR`，TUI 已把该情况归为 torn → `empty` |
 
 - **Neovim 0.9–0.12 全系列支持**：代码里只有 `nvim-0.9` / `nvim-0.10` 两档闸门，
   0.11 / 0.12 自动走完整分支；已逐项核对 0.12.6 的 breaking changes，均未使用。
@@ -82,6 +82,36 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
   `/subagents` 与 `/team` 的子代理目录 / 续聊与共享任务板——这些是既有 TUI 入口在 rc.1
   宿主上的继续可用；rc.1 新增的 worktree `enter`/`exit`/`fetch`、子代理容量/按用户选
   模型 API 尚未接入 TUI。
+- **rc.3 支持范围**：rc.3 宿主上实际验证到的是「隔离前缀安装（`node_modules/.probe-030rc3`）
+  + 最小 profile（`@deepseek-ai/dsh-base@0.3.0-rc.3` + `dsh-nvim-tui` 打包产物）headless
+  启动并渲染 + 退出码 0」（`dsh --version` = `0.3.0-rc.3`，peer 全绑 rc.3 /
+  `@deepseek-ai/cordis` 4.2.1；`boot-complete` → `quit code=0` → `nvim-exit code=0`），
+  以及 rc.3 声明下的 path-mapped 类型编译（exit 0）。rc.1 → rc.3 对 TUI 消费面**没有
+  breaking**：devDependencies 的 14 个 `@deepseek-ai/dsh-*` + `cordis`（15 个
+  `@deepseek-ai/*`）中 13 个 `lib/` 逐字节一致（12 个 `dsh-*` + `cordis` 4.2.0 → 4.2.1），
+  `dsh-tools` 与 `dsh-session-projection` 只有注释改动。
+  唯一新增 API 是 `dsh-user-questions` 的阻塞超时（`user-questions/request` 的
+  `timeout: { id }` 分支 + `watchTimeout` / `holdTimeout`）——**TUI 已接入**：带 `timeout.id`
+  的提问在浮窗第一行显示 `超时倒计时: m:ss` 并在页脚给出 `[h] 保持`，按 `h` 经
+  `dsh-questions-hold` 调 `holdTimeout`，只有宿主返回 `true` 才显示「已保持（不会超时）」
+  （返回 `false` 不误报）；回答 / 取消 / 请求 abort 时停止 watcher，**超时到期 / 请求 abort
+  时 runner 先静默关闭浮窗（`questions_close_silent`，不误发 answered / cancelled）再推进队列**；
+  宿主没有 `userQuestions` 服务或 `watchTimeout`、请求不带 `agent`（无法 watch）时不显示超时
+  UI（不显示无效的 `[h]` 提示 / 键位）；`holdTimeout` 缺失时只显示倒计时；**无 `timeout` 的
+  旧请求行 / 页脚 / 键位完全不变**。smoke 用 fake 宿主服务 + 真实队列 ops + headless nvim
+  覆盖这些路径，**没有**在真实 rc.3 宿主上驱动过端到端超时（见 RC3-ADAPTATION 的验证边界）。
+  **没有**做真机模型对话（隔离 `DSH_HOME` 无 API key），也没有在 rc.3 上
+  逐项重跑子代理 / AgentTeam / worktree / MCP 的能力 smoke；完整 profile 未在 rc.3 上验证。
+  逐项差异、支持矩阵与未覆盖项见 [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)。
+- **rc.3 的 CUA（电脑操作）不是 TUI 功能**：rc.3 把原来的可选实验 bundle
+  `@deepseek-ai/dsh-cua-bundle` 退役，CUA 折进 Web 组合 `@deepseek-ai/dsh-web-app`
+  （`cua.patch.yml` 的 `ui-cua` 行 `enabled` 默认 true），旧 profile 由 `dsh-app-boot`
+  迁移补写 `ui-cua.config.enabled: true`。CUA 的**实时预览**（自动化窗口画面）、**窗口边框 /
+  虚拟指针动画**、**应用授权倒计时**（`approvalTimeoutMs`，只在挂 `ui-cua` 的 Web / Desktop
+  组合里生效）、Plugins → Computer use 设置页都是 Web / Desktop / 原生 overlay 面，**TUI
+  不支持也不伪装**；最小 TUI profile（`dsh-base` + `dsh-nvim-tui`）不挂 `ui-cua`，所以没有
+  CUA 运行时与开关。CUA 的工具本体（`cua` / `cua_run_code`）就是普通工具调用，TUI 走通用
+  工具卡、没有特判（**没有**在 rc.3 上亲测 CUA 工具）。
 - **Web / Desktop 专属变化不是 TUI 功能**：代码审阅页（Web Forge 代码评审页）、
   Web 远程（二维码登录 / 私密登录链接 / owner 批准的浏览器配对）、会话状态面板与
   已读未读提醒、DeepSeek 官网会话导入（Web 设置 → 通用）、语音输入 / 朗读、
@@ -215,6 +245,7 @@ npm run e2e -- "你好，请只回复：收到"   # 真模型回归（需 dsh �
 | [docs/CONFIG.md](./docs/CONFIG.md) | 配置项、环境变量、主题、难度路由、headless |
 | [docs/EXT-API.md](./docs/EXT-API.md) | 插件开放接口（Node / Lua 两面） |
 | [docs/RC1-ADAPTATION.md](./docs/RC1-ADAPTATION.md) | dsh 0.3.0-rc.1 支持范围、rc.4→rc.1 差异与 Web/Desktop 边界 |
+| [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md) | dsh 0.3.0-rc.3 支持范围、rc.1→rc.3 差异、CUA 的 Web/Desktop 边界与 user-questions 超时 API |
 | [docs/RC4-ADAPTATION.md](./docs/RC4-ADAPTATION.md) | dsh 0.2.2-rc.4 支持范围与 rc2→rc4 差异（历史） |
 | [docs/STRUCTURE.md](./docs/STRUCTURE.md) | 目录结构与设计决策 |
 | [UPGRADE.md](./UPGRADE.md) | 宿主与插件版本升级指南 |
