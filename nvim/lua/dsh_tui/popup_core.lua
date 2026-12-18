@@ -5,11 +5,16 @@ local I = require('dsh_tui.input')
 local P = {}
 
 -- ===========================================================================
--- user-questions timeout (dsh 0.3.0-rc.3): the host's `watchTimeout` stream
--- reports one initial `remainingMs` (then `{held:true}` once held). The float
--- ticks the countdown locally from that deadline and `h` asks the runner to
--- call `holdTimeout`. Without a timeout state the question float is exactly
--- the pre-rc.3 one (no extra row, no `[h]` hint, no key).
+-- user-questions timeout (dsh 0.3.0-rc.3): two host paths share one countdown.
+-- Blocking `timeout.id` arrives via `watchTimeout` (`{remainingMs}` then
+-- `{held:true}` once held): the float ticks from the deadline and `h` asks the
+-- runner to call `holdTimeout`. Timed `wait: {callId, timed:true}` arrives via
+-- `attachWait` with `mode = 'timed'`: the open stream holds a host claim (the
+-- deadline is paused), `h` keeps the claim and stops the countdown, and the
+-- countdown reaching 0 must tell the runner (`dsh-questions-timeout-expired`)
+-- to release the claim — a blocking countdown at 0 never notifies. Without a
+-- timeout state the question float is exactly the pre-rc.3 one (no extra row,
+-- no `[h]` hint, no key).
 -- ===========================================================================
 local qTimer = nil
 
@@ -54,6 +59,17 @@ local function start_q_timer(st)
     if left <= 0 then
       t.remainingMs = 0
       stop_q_timer()
+      -- timed wait: the countdown reaching 0 releases the attach claim (the
+      -- runner aborts the attachWait stream so the host deadline fires and
+      -- silently closes the float). Blocking timeout.id stays a local 0:00
+      -- until the host closes the request — it never notifies the runner.
+      if t.mode == 'timed' then
+        t.expired = true
+        if not t.expiredSent then
+          t.expiredSent = true
+          if S.channel then vim.rpcnotify(S.channel, 'dsh-questions-timeout-expired') end
+        end
+      end
     else
       t.remainingMs = left
     end
@@ -73,11 +89,14 @@ local function question_remaining_ms(st)
   return t.remainingMs
 end
 
---- The countdown row: `超时倒计时: 1:05`, or `已保持（不会超时）` after a hold.
+--- The countdown row: `超时倒计时: 1:05`, `已保持（不会超时）` after a hold, or
+--- `等待超时…` while an expired timed wait's released claim settles on the
+--- host (never a lingering `0:00` row).
 local function question_timeout_line(st)
   local t = st and st.timeout
   if t == nil then return nil end
   if t.held then return '已保持（不会超时）' end
+  if t.expired then return '等待超时…' end
   local ms = question_remaining_ms(st)
   if ms == nil then return nil end
   return '超时倒计时: ' .. format_countdown(ms)
@@ -439,15 +458,20 @@ function P.show_questions(questions, timeout)
 end
 
 --- rc.3 timeout update pushed by the runner (`questions_set_timeout`): the
---- initial state may arrive with `show_questions` or later from `watchTimeout`
---- frames (`{ remainingMs }` then `{ held: true }`). No question float open →
---- ignored (a stale push must never resurrect a closed float).
+--- initial state may arrive with `show_questions` or later from
+--- `watchTimeout` frames (`{ remainingMs }` then `{ held: true }`) / the first
+--- `attachWait` frame (`{ remainingMs, mode = 'timed' }`). No question float
+--- open → ignored (a stale push must never resurrect a closed float).
 function P.questions_set_timeout(timeout)
   if S.float.kind ~= 'questions' or S.float.state == nil then return end
   if type(timeout) ~= 'table' then return end
   local st = S.float.state
   local prev = st.timeout or {}
-  local t = { held = timeout.held == true, canHold = timeout.canHold == true or prev.canHold == true }
+  local t = {
+    held = timeout.held == true,
+    canHold = timeout.canHold == true or prev.canHold == true,
+    mode = timeout.mode or prev.mode,
+  }
   if t.held then
     stop_q_timer()
   elseif type(timeout.remainingMs) == 'number' then
@@ -467,12 +491,14 @@ function P.questions_set_timeout(timeout)
   P.redraw_questions()
 end
 
---- `h` in the question float: ask the runner to call `holdTimeout`. The float
---- only switches to 已保持 once the host confirms (a false answer is ignored).
+--- `h` in the question float: ask the runner to hold. Blocking `timeout.id`
+--- holds by calling `holdTimeout` (the float only switches to 已保持 once the
+--- host confirms); timed `wait` holds by keeping the attach claim open and
+--- answers `{held:true}` locally. An expired countdown has nothing to hold.
 function P.questions_hold()
   if S.float.kind ~= 'questions' or S.float.state == nil then return end
   local t = S.float.state.timeout
-  if t == nil or t.held or not t.canHold then return end
+  if t == nil or t.held or t.expired or not t.canHold then return end
   if S.channel then
     vim.rpcnotify(S.channel, 'dsh-questions-hold')
   end
@@ -520,7 +546,7 @@ function P.redraw_questions()
   end
   local nextLabel = (st.qIdx == #st.questions and '确认' or '下一题')
   local timeoutHint = ''
-  if st.timeout and st.timeout.canHold and not st.timeout.held then
+  if st.timeout and st.timeout.canHold and not st.timeout.held and not st.timeout.expired then
     timeoutHint = '  [h] 保持'
   end
   local footerText = q.multiSelect and ('[Space] 选择  [j/k] 移动  [Enter] ' .. nextLabel ..

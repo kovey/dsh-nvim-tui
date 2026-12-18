@@ -18,14 +18,24 @@ rc.1 → rc.3 对 TUI 消费面**没有 breaking**：devDependencies 的 14 个 
 `cordis`（15 个 `@deepseek-ai/*`）中 13 个 `lib/`（含 `lib/types/`）与 rc.1 逐字节一致
 （12 个 `dsh-*` + `cordis` 4.2.0 → 4.2.1），`@deepseek-ai/dsh-tools` 与
 `@deepseek-ai/dsh-session-projection` 只有**注释**改动（文档链接路径）——API 适配**零改动**。
-本版唯一的新功能改动是接入 rc.3 的
-**user-questions 阻塞超时 UI**：带 `timeout.id` 的提问显示 `超时倒计时: m:ss` 与 `[h] 保持`，
-按 `h` 调 `holdTimeout(agent, id)`，宿主确认（返回 `true`）才显示「已保持（不会超时）」；
-回答 / 取消 / 请求 abort 停止 watcher，**超时到期 / 请求 abort 时静默关闭提问浮窗**（不再停在
-`0:00` 直到用户按 Esc，也不会误发 `dsh-questions-cancelled` 去结算下一个队首）；宿主没有
-`userQuestions` 服务 / `watchTimeout`、请求不带 `agent`（无法 watch）、或 `holdTimeout` 缺失
-时降级为旧界面（不崩，也不显示无法兑现的 `[h]` 提示 / 键位）；无 `timeout` 的旧请求界面与
-行为完全不变。
+本版的新功能改动是接入 rc.3 的 **user-questions 超时面（两条路径）**：
+- **blocking `timeout.id`**：带 `timeout.id` 的提问显示 `超时倒计时: m:ss` 与 `[h] 保持`，
+  按 `h` 调 `holdTimeout(agent, id)`，宿主确认（返回 `true`）才显示「已保持（不会超时）」；
+  回答 / 取消 / 请求 abort 停止 watcher，**超时到期 / 请求 abort 时静默关闭提问浮窗**（不再停在
+  `0:00` 直到用户按 Esc，也不会误发 `dsh-questions-cancelled` 去结算下一个队首）；宿主没有
+  `userQuestions` 服务 / `watchTimeout`、请求不带 `agent`（无法 watch）、或 `holdTimeout` 缺失
+  时降级为旧界面（不崩，也不显示无法兑现的 `[h]` 提示 / 键位）。
+- **timed `wait: { callId, timed: true }`**（`ask_user_question` 带 `timeout>0` 的前台等待）：
+  请求带 `wait.callId` + `wait.timed === true` 且带 `agent` 时调
+  `userQuestions.attachWait(agent, callId, signal)` 并**保持流打开**（打开即 claim，暂停宿主
+  deadline）；首帧 `{ remainingMs }` 设置 `mode: 'timed'` 的 timeout 状态、浮窗显示
+  `超时倒计时: m:ss` 并本地每秒递减；按 `h` **保持 claim**（不调 `holdTimeout`、不 abort
+  attach 流）、本地倒计时停止并显示「已保持（不会超时）」，回答仍正常返回 answers；倒计时到 0
+  且未保持时 Lua 发 `dsh-questions-timeout-expired` → runner abort attach 流释放 claim，宿主按
+  自身 deadline 结算为 pending、请求 `signal` abort → 静默关闭浮窗（行显示 `等待超时…`，
+  **不留 `0:00`**）；回答 / 取消 / 请求 abort 也会 abort attach 流并清理；`attachWait` 缺失 /
+  抛错 / 无首帧 / 无 `agent` 时降级为旧界面（不崩）；blocking 倒计时到 0 **不**发该通知。
+- 无 `timeout` / `wait` 的旧请求界面与行为完全不变。
 隔离前缀下的最小 profile
 （`@deepseek-ai/dsh-base@0.3.0-rc.3` + `dsh-nvim-tui` 打包产物，peer 全绑 rc.3 / cordis 4.2.1）
 headless 启动 exit 0（`dsh --version` = `0.3.0-rc.3`），rc.3 path-mapped 类型检查 exit 0。
@@ -35,8 +45,10 @@ headless 启动 exit 0（`dsh --version` = `0.3.0-rc.3`），rc.3 path-mapped �
 **本版不声称**：没有做 rc.3 真机模型对话（隔离 `DSH_HOME` 无 API key）；没有在 rc.3 宿主上
 逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke（这些包 `lib/` 逐字节一致只能
 证明 API 没变，不能当成「在 rc.3 上跑过」）；完整 profile 未在 rc.3 上验证；**没有**在 rc.3 上
-亲测 CUA 工具；user-questions 超时 UI 只在 fake 宿主服务 + headless nvim 的 smoke 上验证过，
-**没有**在真实 rc.3 宿主上驱动 `ask({ timeoutMs })` 的端到端超时 / hold。
+亲测 CUA 工具；user-questions 超时 UI（blocking 与 timed 两条路径）只在 fake 宿主服务 +
+headless nvim 的 smoke 上验证过，**没有**在真实 rc.3 宿主上驱动 `ask({ timeoutMs })` 的端到端
+超时 / hold，也**没有**在真实 rc.3 宿主上驱动 timed `ask_user_question`（`wait` + `attachWait`
+claim）的端到端倒计时 / 到期释放。
 
 ### rc.1 → rc.3 变化（TUI 消费面）
 
@@ -51,13 +63,16 @@ headless 启动 exit 0（`dsh --version` = `0.3.0-rc.3`），rc.3 path-mapped �
   最小 TUI profile（`dsh-base` + `dsh-nvim-tui`）不挂 `ui-cua`，因此没有 CUA 运行时与开关。
   CUA 的**工具本体通用支持**：`cua` / `cua_run_code` 就是普通工具调用，TUI 走通用工具卡 /
   PTC 子调用渲染，没有特判、也没有 CUA 专属 UI；没有在 rc.3 上亲测 CUA 工具。
-- **`@deepseek-ai/dsh-user-questions` 新增阻塞超时（增量 API）**：`user-questions/request`
+- **`@deepseek-ai/dsh-user-questions` 新增超时面（增量 API）**：`user-questions/request`
   的请求类型变成联合——旧分支 `wait?: { callId, timed? }` 形状与语义**完全不变**，新分支
   `timeout: { id }` 由宿主在 `ask()` 收到正的 `timeoutMs` 时下发；新增
   `watchTimeout(agent, id, signal)`（只观察、不暂停计时：首帧 `{ remainingMs }`，hold 时
   `{ held: true }`，请求结算或观察方 abort 时收流，已结束的请求不发任何帧）、
   `holdTimeout(agent, id)`（永久取消超时、问题仍可回答，返回 `false` 表示 deadline 不归该
-  agent 或问题已结束）、类型 `QuestionTimeoutId` / `QuestionTimeoutEvent` 与错误码
+  agent 或问题已结束）、`attachWait(agent, callId, signal)`（timed 前台等待的 claim 流：打开即
+  claim、暂停宿主 deadline，首帧 `{ remainingMs }`，流关闭 / abort 时释放 claim 并恢复宿主
+  deadline，宿主到期把 `ask_user_question` 结算为 `{ pending: true, callId }`）、类型
+  `QuestionTimeoutId` / `QuestionTimeoutEvent` 与错误码
   `ASK_TIMED_OUT` / `BAD_TIMEOUT`。**TUI 侧接入（本版新增）**：请求带 `timeout.id` **且带
   `agent`** 时调 `userQuestions.watchTimeout(agent, id, signal)`，浮窗第一行显示
   `超时倒计时: m:ss`（按首帧 `remainingMs` 本地递减）、页脚追加 `[h] 保持`；按 `h` 发
@@ -68,9 +83,25 @@ headless 启动 exit 0（`dsh --version` = `0.3.0-rc.3`），rc.3 path-mapped �
   取消仍由浮窗自己关闭，不重复静默关闭）；`userQuestions` 服务或 `watchTimeout` 缺失、方法
   抛错、请求不带 `agent`（无法 watch）时**不设置 timeout 状态**——降级为旧界面（不崩，也不
   显示无效的 `[h]` 提示与键位）；`holdTimeout` 缺失时只显示倒计时、不给 `[h]`；不带 `timeout`
-  的旧请求不启动 watcher、`show_questions` 单参数调用、行 / 页脚 / 键位完全不变。smoke 用
-  fake 宿主服务 + 真实队列 ops + headless nvim 覆盖（**没有**在真实 rc.3 宿主上驱动
-  `ask({ timeoutMs })` 端到端超时）。
+  的旧请求不启动 watcher、`show_questions` 单参数调用、行 / 页脚 / 键位完全不变。
+- **timed `ask_user_question` 的 `wait: { callId, timed: true }`（`attachWait` claim）**：宿主
+  对带 `timeout>0` 的前台等待下发 `wait.callId` + `wait.timed === true`（不带 `timeout.id`，
+  所以旧的 `watchTimeout` 路径不适用）。**TUI 侧接入（本版新增）**：请求带有效 `wait.callId` +
+  `wait.timed === true` **且带 `agent`** 时调 `userQuestions.attachWait(agent, callId, signal)`
+  并保持流打开（打开即 claim，暂停宿主 deadline）；**首帧** `{ remainingMs }` 才设置 timeout
+  状态（`mode: 'timed'`、`canHold: true`），浮窗显示 `超时倒计时: m:ss` 并本地每秒递减；按 `h`
+  不再调 `holdTimeout`，而是**保持 attach 流打开**（claim 不释放）、标记 `held` 并停止本地
+  倒计时 → 浮窗显示「已保持（不会超时）」，回答仍正常 resolve 返回 answers；倒计时到 0 且未
+  保持时 Lua 发 `dsh-questions-timeout-expired` → runner 若队首是未保持的 timed entry 则 abort
+  attach 流（**释放 claim**），宿主 deadline 恢复并按自身 deadline 到期 → 请求 `signal` abort
+  → 复用 `abortQuestions` / `questions_close_silent()` 静默关闭浮窗（浮窗行显示 `等待超时…`，
+  **不留 `0:00`**）；回答 / 取消 / 请求 `signal` abort 同样 abort attach 流并清理；`attachWait`
+  缺失 / 抛错 / 无首帧 / 无 `agent` 时不设置 timeout 状态——降级为旧界面（不崩，无无效 `[h]`）；
+  **blocking `timeout.id` 路径完全不变**（倒计时到 0 不发 `dsh-questions-timeout-expired`、
+  `h` 仍调 `holdTimeout`）；无 `wait` 的旧请求不碰 `attachWait`。smoke 覆盖（fake 宿主 +
+  headless nvim：attachWait 参数 / 首帧 0:20 倒计时 / 本地递减 / `h` 保持 claim / 到期释放
+  claim + 静默关闭 / 回答取消 abort 清理 / 缺失与无首帧降级 / blocking 回归），**没有**在真实
+  rc.3 宿主上驱动 timed 端到端倒计时 / 到期释放。
 - **其它**：`dsh-tool-registry-native` 的 `apply(ctx, config?)` 新增可选
   `Config { allow?: string[] }`（按名字限定 root 能声明 / 执行的工具）；`dsh-agent-loop` 的
   `agents` 配置从 `never`（配置即校验失败）改成「启动时忽略 + 每 load 警告一次」；

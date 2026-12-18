@@ -1823,6 +1823,80 @@ description:
   await waitNote('dsh-questions-cancelled')
   log('questions silent close / canHold=false / no-watcher UI ok')
 
+  // 9d4. rc.3 timed ask wait (attachWait, mode='timed'): the same countdown UI
+  // carries the host remainingMs (0:20) and ticks locally, a timed countdown
+  // reaching 0 notifies the runner ONCE (`dsh-questions-timeout-expired`) and
+  // renders 等待超时… instead of a lingering 0:00 row, a held timed wait stops
+  // the countdown and never notifies, and a blocking timeout.id countdown
+  // (no mode) reaching 0 never notifies the runner (regression).
+  drainNotes('dsh-questions-timeout-expired')
+  await lua(`require("dsh_tui").show_questions({
+    { id = "tw1", question = "定时提问？", options = { { label = "是" } } },
+  }, { remainingMs = 20000, held = false, canHold = true, mode = "timed" })`, [])
+  let wfloat = await lua('return require("dsh_tui")._float', [])
+  let wlines = await nvim.request('nvim_buf_get_lines', [wfloat.buf, 0, -1, false])
+  assert.equal(wlines[0], '超时倒计时: 0:20', 'timed wait renders the host remainingMs as 0:20 (TC-001)')
+  let wticked = ''
+  for (let i = 0; i < 30; i++) {
+    wlines = await nvim.request('nvim_buf_get_lines', [wfloat.buf, 0, -1, false])
+    if (String(wlines[0]).includes('0:19')) { wticked = String(wlines[0]); break }
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  assert.equal(wticked, '超时倒计时: 0:19', 'the timed countdown ticks down locally (TC-002)')
+  const wmaps = await lua(`local out = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_keymap(require("dsh_tui")._float.buf, "n")) do
+      table.insert(out, m.lhs)
+    end
+    return out`, [])
+  assert.ok(wmaps.includes('h'), 'the timed float maps h to hold (canHold=true)')
+  await nvim.input('h')
+  hit = await waitNote('dsh-questions-hold')
+  assert.ok(hit !== null, 'h on a timed float sends dsh-questions-hold to the runner (TC-003)')
+  await lua('require("dsh_tui").questions_cancel()', [])
+  await waitNote('dsh-questions-cancelled')
+  // timed expiry → one dsh-questions-timeout-expired notify, no 0:00 row
+  await lua(`require("dsh_tui").show_questions({
+    { id = "tw2", question = "到期？", options = { { label = "好" } } },
+  }, { remainingMs = 500, held = false, canHold = true, mode = "timed" })`, [])
+  hit = await waitNote('dsh-questions-timeout-expired', 3000)
+  assert.ok(hit !== null, 'a timed countdown reaching 0 notifies dsh-questions-timeout-expired (TC-005)')
+  const expFloat = await lua('return require("dsh_tui")._float', [])
+  const expLines = await nvim.request('nvim_buf_get_lines', [expFloat.buf, 0, -1, false])
+  assert.equal(expLines[0], '等待超时…', 'expired timed wait shows 等待超时… (no 0:00 residue)')
+  assert.equal(String(expLines[0]).includes('0:00'), false, 'expired timed wait never renders 0:00')
+  await new Promise((r) => setTimeout(r, 400))
+  assert.equal(notes.filter((n) => n.method === 'dsh-questions-timeout-expired').length, 0, 'the expiry notification is sent once')
+  drainNotes('dsh-questions-timeout-expired')
+  await lua('require("dsh_tui").questions_close_silent()', [])
+  assert.equal(await lua('return require("dsh_tui")._float.win', []), null, 'the runner silent-closes the expired timed float')
+  // held timed wait: countdown stops and never notifies expiry
+  await lua(`require("dsh_tui").show_questions({
+    { id = "tw3", question = "保持？", options = { { label = "好" } } },
+  }, { remainingMs = 400, held = false, canHold = true, mode = "timed" })`, [])
+  await lua('require("dsh_tui").questions_set_timeout(...)', [{ held: true, canHold: true, mode: 'timed' }])
+  const heldW = await lua('return require("dsh_tui")._float', [])
+  let heldWLines = await nvim.request('nvim_buf_get_lines', [heldW.buf, 0, -1, false])
+  assert.equal(heldWLines[0], '已保持（不会超时）', 'a held timed wait shows 已保持（不会超时） (TC-003)')
+  await new Promise((r) => setTimeout(r, 800))
+  assert.equal(notes.filter((n) => n.method === 'dsh-questions-timeout-expired').length, 0, 'a held timed wait never notifies expiry (TC-003)')
+  heldWLines = await nvim.request('nvim_buf_get_lines', [heldW.buf, 0, -1, false])
+  assert.equal(heldWLines[0], '已保持（不会超时）', 'the held timed countdown stays stopped (TC-003)')
+  await lua('require("dsh_tui").questions_cancel()', [])
+  await waitNote('dsh-questions-cancelled')
+  // blocking timeout.id (no mode) at 0: old 0:00 row, no expiry notify
+  drainNotes('dsh-questions-timeout-expired')
+  await lua(`require("dsh_tui").show_questions({
+    { id = "tw4", question = "阻塞超时？", options = { { label = "好" } } },
+  }, { remainingMs = 400, held = false, canHold = true })`, [])
+  await new Promise((r) => setTimeout(r, 800))
+  assert.equal(notes.filter((n) => n.method === 'dsh-questions-timeout-expired').length, 0, 'blocking timeout.id at 0 never notifies expiry (TC-009)')
+  const blkFloat = await lua('return require("dsh_tui")._float', [])
+  const blkLines = await nvim.request('nvim_buf_get_lines', [blkFloat.buf, 0, -1, false])
+  assert.equal(blkLines[0], '超时倒计时: 0:00', 'blocking timeout.id keeps its 0:00 row until the host closes it (TC-009)')
+  await lua('require("dsh_tui").questions_cancel()', [])
+  await waitNote('dsh-questions-cancelled')
+  log('timed attachWait float: 0:20 countdown/tick/expiry/held/blocking regression ok')
+
   // 9e. picker
   await lua(`require("dsh_tui").show_picker("选择", { { label = "m1", value = "model-a" }, { label = "m2", value = "model-b" } })`, [])
   // Hints live in a footer bar OUTSIDE and below the window (always visible
@@ -5747,7 +5821,7 @@ description:
   // asserted in steps 9d2/9d3 above.
   {
     const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
-    type QTimeout = { held: boolean; canHold?: boolean | undefined; remainingMs?: number | undefined; deadlineAt?: number | undefined }
+    type QTimeout = { mode?: 'blocking' | 'timed' | undefined; held: boolean; canHold?: boolean | undefined; remainingMs?: number | undefined; deadlineAt?: number | undefined }
     type QEntry = {
       questions: unknown[]
       resolve: (v: { answers: unknown[] }) => void
@@ -5764,6 +5838,30 @@ description:
     const holdCalls: Array<{ agent: unknown; id: unknown }> = []
     let holdAnswer = true
     let mode: 'ok' | 'empty' | 'none' | 'throwing' = 'ok'
+    // Timed wait (`wait: { callId, timed: true }` + attachWait) fakes: the
+    // `ok` stream stays open (claim) until its signal aborts, like the host's
+    // TimedQuestionWait.attach(); `missing` has no attachWait, `throwing`
+    // throws, `silent` opens and never yields a first frame.
+    const attachState: { mode: 'ok' | 'missing' | 'throwing' | 'silent' } = { mode: 'ok' }
+    const attachCalls: Array<{ agent: unknown; callId: unknown; signal: AbortSignal; inbox: Array<Record<string, unknown>> }> = []
+    const silentAttachCalls: Array<{ signal: AbortSignal }> = []
+    const attachWait = (agent: unknown, callId: unknown, signal: AbortSignal) => {
+      const inbox: Array<Record<string, unknown>> = []
+      attachCalls.push({ agent, callId, signal, inbox })
+      return (async function* () {
+        while (!signal.aborted) {
+          const next = inbox.shift()
+          if (next !== undefined) { yield next; continue }
+          await delay(5)
+        }
+      })()
+    }
+    const silentAttachWait = (_agent: unknown, _callId: unknown, signal: AbortSignal) => {
+      silentAttachCalls.push({ signal })
+      return (async function* () {
+        await new Promise<void>((resolve) => { signal.addEventListener('abort', () => resolve(), { once: true }) })
+      })()
+    }
     const userQuestions = {
       watchTimeout: (agent: unknown, id: unknown, signal: AbortSignal) => {
         const inbox: Array<Record<string, unknown>> = []
@@ -5780,10 +5878,18 @@ description:
         holdCalls.push({ agent, id })
         return holdAnswer
       },
+      attachWait: (agent: unknown, callId: unknown, signal: AbortSignal) => attachWait(agent, callId, signal),
     }
     const throwing = {
       watchTimeout: () => { throw new Error('watchTimeout exploded') },
       holdTimeout: () => { throw new Error('holdTimeout exploded') },
+      attachWait: () => { throw new Error('attachWait exploded') },
+    }
+    const timedService = () => {
+      if (attachState.mode === 'missing') return { watchTimeout: userQuestions.watchTimeout, holdTimeout: userQuestions.holdTimeout }
+      if (attachState.mode === 'throwing') return { ...userQuestions, attachWait: throwing.attachWait }
+      if (attachState.mode === 'silent') return { ...userQuestions, attachWait: silentAttachWait }
+      return userQuestions
     }
     const head: { value: null | { resolve: (v: { answers: unknown[] }) => void; reject: (e: Error) => void; entry: QEntry } } = { value: null }
     // Only the head slot + queue are state here: enqueueQuestions / abortQuestions
@@ -5809,7 +5915,7 @@ description:
       svc: (name: string) => {
         if (name !== 'userQuestions' || mode === 'none') return undefined
         if (mode === 'empty') return {}
-        return mode === 'throwing' ? throwing : userQuestions
+        return mode === 'throwing' ? throwing : timedService()
       },
       luaCall: async (code: string, args?: unknown[]) => {
         const text = String(code)
@@ -5990,6 +6096,176 @@ description:
     settle([{ id: 'q6', selected: [] }])
     await pThrow
     log('questions timeout fake-host checks: watcher/hold/abort/silent-close/no-agent/degrade ok')
+
+    // ---- rc.3 timed ask wait (AC-001..AC-004 / TC-001..TC-009) --------------
+    // `wait: { callId, timed: true }` + `attachWait(agent, callId, signal)`:
+    // the open stream claims the wait (host deadline paused), the first frame
+    // sets `mode: 'timed'` + `canHold`, `h` holds by KEEPING the claim (never
+    // holdTimeout), the countdown reaching 0 releases the claim so the host
+    // deadline fires, and answer / cancel / caller abort always abort the
+    // stream. attachWait missing / throwing / never yielding degrades.
+    mode = 'ok'
+    const attachBefore = attachCalls.length
+    const watchBeforeTimed = watchCalls.length
+    const holdsBeforeTimed = holdCalls.length
+    const acTimed = new AbortController()
+    const pTimed = ask({ questions: [{ id: 'tq1', question: '定时？' }], agent: agentRef, wait: { callId: 'call-1', timed: true }, signal: acTimed.signal })
+    await delay(20)
+    assert.equal(attachCalls.length, attachBefore + 1, 'timed wait opens exactly one attachWait stream (AC-001)')
+    assert.equal(attachCalls[attachBefore]?.agent, agentRef, 'attachWait receives the request agent')
+    assert.equal(attachCalls[attachBefore]?.callId, 'call-1', 'attachWait receives wait.callId')
+    assert.equal(attachCalls[attachBefore]?.signal instanceof AbortSignal, true, 'attachWait receives an AbortSignal')
+    assert.equal(watchCalls.length, watchBeforeTimed, 'timed wait starts no watchTimeout watcher')
+    assert.equal(current().entry.timeout, undefined, 'no first frame yet: timed entry has NO timeout state (legacy float)')
+    assert.equal(showCalls.at(-1)?.length, 1, 'timed float opens without a timeout payload until the first frame')
+    assert.equal(current().entry.hold !== undefined, true, 'timed entry carries a hold callback')
+    attachCalls[attachBefore]!.inbox.push({ remainingMs: 20000 })
+    await delay(40)
+    assert.equal(current().entry.timeout?.mode, 'timed', 'the first attachWait frame sets mode timed')
+    assert.equal(current().entry.timeout?.canHold, true, 'timed wait is holdable')
+    assert.equal(current().entry.timeout?.held, false, 'timed wait starts unheld')
+    assert.ok(setCalls.length >= 1, 'the first frame pushes questions_set_timeout to Lua')
+    assert.equal(setCalls.at(-1)?.mode, 'timed', 'the pushed payload carries mode timed')
+    assert.equal(setCalls.at(-1)?.canHold, true, 'the pushed payload carries canHold')
+    const timedRemaining = setCalls.at(-1)?.remainingMs ?? 0
+    assert.ok(timedRemaining > 19000 && timedRemaining <= 20000, 'the pushed payload carries the host remainingMs (0:20)')
+    assert.equal(attachCalls[attachBefore]?.signal.aborted, false, 'the attach stream stays open (claim kept)')
+    // TC-003: h holds a timed wait WITHOUT holdTimeout and WITHOUT releasing
+    // the claim; the countdown stops (held payload), the claim stays open.
+    await dispatchNvimNotification(fake as never, 'dsh-questions-hold', [])
+    assert.equal(holdCalls.length, holdsBeforeTimed, 'timed h never calls holdTimeout')
+    assert.equal(attachCalls[attachBefore]?.signal.aborted, false, 'timed h keeps the attach claim (stream open)')
+    assert.equal(current().entry.timeout?.held, true, 'timed h marks the entry held')
+    assert.equal(setCalls.at(-1)?.held, true, 'the held state is pushed to the float')
+    assert.equal(setCalls.at(-1)?.mode, 'timed', 'the held payload keeps mode timed')
+    const heldPushes = setCalls.length
+    attachCalls[attachBefore]!.inbox.push({ remainingMs: 15000 })
+    await delay(40)
+    assert.equal(setCalls.length, heldPushes, 'a late frame cannot restart a held timed countdown')
+    assert.equal(current().entry.timeout?.held, true, 'the timed entry stays held')
+    // TC-004: answering the held timed wait still returns the answers.
+    const closesBeforeTimedAnswer = closeCalls()
+    await dispatchNvimNotification(fake as never, 'dsh-questions-answered', [[{ id: 'tq1', selected: ['是'] }]])
+    const timedResult = await pTimed as { answers: unknown[] }
+    assert.deepEqual(timedResult.answers, [{ id: 'tq1', selected: ['是'] }], 'answering a held timed wait returns the answers (TC-004)')
+    await delay(20)
+    assert.equal(attachCalls[attachBefore]?.signal.aborted, true, 'answering aborts the attach stream (claim released, AC-004)')
+    assert.equal(closeCalls(), closesBeforeTimedAnswer, 'normal answer does not extra silent-close the timed float')
+
+    // TC-005 / AC-003: unheld timed countdown reaching 0 → the runner releases
+    // the claim (aborts the attach stream); the host deadline then fires,
+    // aborts the request signal → silent close (R1). The host's own mapping of
+    // ASK_TIMED_OUT to { pending: true, callId } happens in askTimed() on the
+    // host side, so the TUI-side observable is the request-signal abort here.
+    const acExpire = new AbortController()
+    const expBefore = attachCalls.length
+    const pExpire = ask({ questions: [{ id: 'tq2', question: '到期？' }], agent: agentRef, wait: { callId: 'call-2', timed: true }, signal: acExpire.signal })
+    await delay(20)
+    attachCalls[expBefore]!.inbox.push({ remainingMs: 5000 })
+    await delay(40)
+    assert.equal(current().entry.timeout?.mode, 'timed', 'expiring timed entry is in timed mode')
+    const closesBeforeExpire = closeCalls()
+    await dispatchNvimNotification(fake as never, 'dsh-questions-timeout-expired', [])
+    assert.equal(attachCalls[expBefore]?.signal.aborted, true, 'expiry aborts the attach stream (claim released, AC-003)')
+    assert.equal(current().entry.timeout?.mode, 'timed', 'the state stays until the host settles the wait')
+    acExpire.abort()
+    const expireError = await pExpire.then(() => null, (e: unknown) => e as Error)
+    await delay(20)
+    assert.equal(expireError?.message, 'cancelled by caller', 'the released claim lets the host abort the request (askTimed maps ASK_TIMED_OUT → { pending: true, callId } on the host side)')
+    assert.equal(closeCalls(), closesBeforeExpire + 1, 'the host expiry on the timed head closes the float silently (AC-003)')
+    assert.equal(luaLog.at(-1), 'require("dsh_tui").questions_close_silent()', 'the silent close is the last luaCall for the expired timed float')
+
+    // A held timed wait ignores the expiry notification (claim stays held).
+    const acHeldTimed = new AbortController()
+    const heldTimedBefore = attachCalls.length
+    const pHeldTimed = ask({ questions: [{ id: 'tq3', question: '已保持？' }], agent: agentRef, wait: { callId: 'call-3', timed: true }, signal: acHeldTimed.signal })
+    await delay(20)
+    attachCalls[heldTimedBefore]!.inbox.push({ remainingMs: 4000 })
+    await delay(40)
+    await dispatchNvimNotification(fake as never, 'dsh-questions-hold', [])
+    await dispatchNvimNotification(fake as never, 'dsh-questions-timeout-expired', [])
+    assert.equal(attachCalls[heldTimedBefore]?.signal.aborted, false, 'expiry of a held timed wait keeps the claim')
+    settle([{ id: 'tq3', selected: [] }])
+    await pHeldTimed
+    await delay(20)
+
+    // TC-009: blocking timeout.id sets mode 'blocking' and the timed expiry
+    // notification never aborts its watcher.
+    const acBlock = new AbortController()
+    const blockWatchBefore = watchCalls.length
+    const pBlock = ask({ questions: [{ id: 'tq4', question: '阻塞？' }], agent: agentRef, timeout: { id: 't-b1' }, signal: acBlock.signal })
+    await delay(20)
+    watchCalls[blockWatchBefore]!.inbox.push({ remainingMs: 3000 })
+    await delay(40)
+    assert.equal(current().entry.timeout?.mode, 'blocking', 'timeout.id sets mode blocking (TC-009)')
+    assert.equal((setCalls.at(-1) as { mode?: string } | undefined)?.mode, 'blocking', 'the blocking payload carries mode blocking')
+    await dispatchNvimNotification(fake as never, 'dsh-questions-timeout-expired', [])
+    assert.equal(watchCalls[blockWatchBefore]?.signal.aborted, false, 'the expiry notification never aborts a blocking watcher (TC-009)')
+    settle([{ id: 'tq4', selected: [] }])
+    await pBlock
+    await delay(20)
+
+    // TC-007: cancel and caller-signal abort also abort the attach stream.
+    const acCancel = new AbortController()
+    const cancelBefore = attachCalls.length
+    const pCancel = ask({ questions: [{ id: 'tq5', question: '取消？' }], agent: agentRef, wait: { callId: 'call-5', timed: true }, signal: acCancel.signal })
+    await delay(20)
+    attachCalls[cancelBefore]!.inbox.push({ remainingMs: 6000 })
+    await delay(40)
+    await dispatchNvimNotification(fake as never, 'dsh-questions-cancelled', [])
+    await pCancel.catch(() => undefined)
+    await delay(20)
+    assert.equal(attachCalls[cancelBefore]?.signal.aborted, true, 'cancelling aborts the attach stream (claim released, AC-004)')
+    const acAbortTimed = new AbortController()
+    const abortTimedBefore = attachCalls.length
+    const pAbortTimed = ask({ questions: [{ id: 'tq6', question: '中止？' }], agent: agentRef, wait: { callId: 'call-6', timed: true }, signal: acAbortTimed.signal })
+    await delay(20)
+    attachCalls[abortTimedBefore]!.inbox.push({ remainingMs: 6000 })
+    await delay(40)
+    const closesBeforeTimedAbort = closeCalls()
+    acAbortTimed.abort()
+    await pAbortTimed.catch(() => undefined)
+    await delay(20)
+    assert.equal(attachCalls[abortTimedBefore]?.signal.aborted, true, 'a request-signal abort aborts the attach stream (AC-004)')
+    assert.equal(closeCalls(), closesBeforeTimedAbort + 1, 'aborting the timed head closes the float silently')
+
+    // TC-006: timed degrade — attachWait missing / throwing / never yielding
+    // all leave NO timeout state (legacy float, answerable, no crash).
+    const degradeTimed: Array<[string, 'missing' | 'throwing' | 'silent']> = [['attachWait missing', 'missing'], ['attachWait throwing', 'throwing'], ['attachWait never yields', 'silent']]
+    for (const [label, am] of degradeTimed) {
+      attachState.mode = am
+      const silentBefore = silentAttachCalls.length
+      const p = ask({ questions: [{ id: 'tq7', question: '降级？' }], agent: agentRef, wait: { callId: 'call-7', timed: true } })
+      await delay(40)
+      assert.equal(current().entry.timeout, undefined, `${label}: no timeout state (legacy float)`)
+      assert.equal(showCalls.at(-1)?.length, 1, `${label}: show_questions gets no timeout payload`)
+      await dispatchNvimNotification(fake as never, 'dsh-questions-hold', [])
+      assert.notEqual(current().entry.timeout?.held, true, `${label}: h never claims held`)
+      await dispatchNvimNotification(fake as never, 'dsh-questions-timeout-expired', [])
+      settle([{ id: 'tq7', selected: [] }])
+      await p
+      if (am === 'silent') {
+        assert.equal(silentAttachCalls.length, silentBefore + 1, 'the no-first-frame attach wait opened a stream')
+        assert.equal(silentAttachCalls.at(-1)?.signal.aborted, true, 'the no-first-frame stream is aborted when the request settles')
+      }
+    }
+    attachState.mode = 'ok'
+    // timed wait without an agent / a legacy request without wait: no stream.
+    const noAgentAttachBefore = attachCalls.length
+    const pNoAgentTimed = ask({ questions: [{ id: 'tq8', question: '无 agent？' }], wait: { callId: 'call-8', timed: true } })
+    await delay(20)
+    assert.equal(attachCalls.length, noAgentAttachBefore, 'timed wait without an agent opens no attach stream')
+    assert.equal(current().entry.timeout, undefined, 'timed wait without an agent has no timeout state')
+    settle([{ id: 'tq8', selected: [] }])
+    await pNoAgentTimed
+    const legacyAttachBefore = attachCalls.length
+    const legacyNoWait = ask({ questions: [{ id: 'tq9', question: '旧请求？' }], agent: agentRef })
+    await delay(20)
+    assert.equal(attachCalls.length, legacyAttachBefore, 'a request without wait opens no attach stream (TC-008)')
+    assert.equal(current().entry.timeout, undefined, 'a request without wait has no timeout state (TC-008)')
+    settle([{ id: 'tq9', selected: [] }])
+    await legacyNoWait
+    log('questions timed attachWait checks: attach/hold/expiry/release/cleanup/degrade ok')
   }
 
   log('SMOKE PASS')

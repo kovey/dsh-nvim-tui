@@ -74,13 +74,19 @@
 > `enabled` 默认 true）：CUA 的实时预览、窗口边框 / 虚拟指针动画、应用授权倒计时
 > （`approvalTimeoutMs`）与 Plugins → Computer use 设置页都是 Web / Desktop / 原生 overlay
 > 面，**TUI 不支持也不伪装**；CUA 的工具本体（`cua` / `cua_run_code`）是普通工具调用，走 TUI
-> 通用工具卡。rc.3 新增的 `dsh-user-questions` 阻塞超时（`timeout.id` + `watchTimeout` /
-> `holdTimeout`）TUI 已接入：**带 `timeout.id` 且带 `agent`（能 watch）** 的提问显示
-> `超时倒计时: m:ss` 与 `[h] 保持`，按 `h` 调 `holdTimeout` 并显示「已保持（不会超时）」，
-> 超时到期 / 请求 abort 时 runner 先静默关闭浮窗（`questions_close_silent`）再推进队列；无
-> `timeout` 的旧请求完全不变，无法 watch（无 `agent` / 无 `watchTimeout` / 服务缺失）时不显示
-> 超时 UI 与无效的 `[h]` 键位
-> （smoke 用 fake 宿主 + 真实队列 ops + headless nvim 覆盖；**没有**在 rc.3 宿主上驱动端到端超时）。
+> 通用工具卡。rc.3 新增的 `dsh-user-questions` 超时面 TUI 两条路径都已接入：
+> **blocking**（`timeout.id` + `watchTimeout` / `holdTimeout`）：**带 `timeout.id` 且带
+> `agent`（能 watch）** 的提问显示 `超时倒计时: m:ss` 与 `[h] 保持`，按 `h` 调 `holdTimeout`
+> 并显示「已保持（不会超时）」，超时到期 / 请求 abort 时 runner 先静默关闭浮窗
+> （`questions_close_silent`）再推进队列；**timed**（`wait: { callId, timed: true }` +
+> `attachWait`）：`ask_user_question` 带 `timeout>0` 的前台等待走 `attachWait` claim 流
+> （打开即暂停宿主 deadline），首帧 `{ remainingMs }` 驱动同一倒计时，按 `h` 保持 claim 并停止
+> 倒计时，倒计时到 0 时释放 claim（abort 流）让宿主按自身 deadline 结算 pending 并静默关闭
+> 浮窗（显示 `等待超时…`，不留 `0:00`）；无 `timeout` / `wait` 的旧请求完全不变，无法 watch
+> （无 `agent` / 无方法 / 服务缺失）或 timed 的 `attachWait` 缺失 / 抛错 / 无首帧时不显示超时
+> UI 与无效的 `[h]` 键位
+> （smoke 用 fake 宿主 + 真实队列 ops + headless nvim 覆盖；**没有**在 rc.3 宿主上驱动端到端超时，
+> blocking 与 timed 都没有）。
 > 隔离前缀的最小 profile
 > （`@deepseek-ai/dsh-base@0.3.0-rc.3` + `dsh-nvim-tui` 打包产物，peer 全绑 rc.3 / cordis
 > 4.2.1）headless 启动 exit 0，rc.3 path-mapped 类型检查 exit 0；**没有**做真机模型对话，
@@ -131,6 +137,24 @@ dsh --profile <name>
   `h` → hold 返回 true / false、abort 停 watcher + 静默关浮窗、服务缺失 / 无 agent 降级、
   正常回答不额外静默关闭、无 timeout 不变），**没有**在真实 rc.3 宿主上驱动
   `ask({ timeoutMs })` 的端到端真机超时；倒计时由 TUI 本地递减（宿主不周期重推）。
+- **user-questions timed wait（`wait: { callId, timed: true }` + `attachWait`）**：rc.3 宿主
+  对 `ask_user_question` 的 `timeout>0` 前台等待下发 `wait: { callId, timed: true }`（不是
+  `timeout.id`），并提供 `attachWait(agent, callId, signal): AsyncIterable<{ remainingMs }>`：
+  流打开即 claim（暂停宿主 deadline），首帧是 Host 计算的剩余毫秒，流关闭 / abort 释放 claim
+  并恢复宿主 deadline，宿主到期把工具调用结算为 `{ pending: true, callId }`。TUI **已接入**：
+  带有效 `wait.callId` + `wait.timed === true` **且带 `agent`** 时打开 attach 流并保持打开，
+  首帧 `{ remainingMs }` 后浮窗显示 `超时倒计时: m:ss`（本地每秒递减）；按 `h` **保持 claim**
+  （不调 `holdTimeout`、不 abort 流）并停止倒计时 → 「已保持（不会超时）」，回答仍正常返回
+  answers；倒计时到 0 且未保持时 Lua 发 `dsh-questions-timeout-expired` → runner abort attach
+  流（**释放 claim**）→ 宿主 deadline 到期 → 请求 `signal` abort → `abortQuestions` 走
+  `questions_close_silent()` 静默关闭浮窗（浮窗显示 `等待超时…`，不留 `0:00`）；回答 / 取消 /
+  请求 signal abort 都会 abort attach 流并清理；`attachWait` 缺失 / 抛错 / 无首帧 / 无 `agent`
+  时降级为旧界面（不崩，无无效 `[h]`）；**blocking `timeout.id` 路径与无 `wait` 的旧请求完全
+  不变**（blocking 倒计时到 0 不发该通知）。验证边界：smoke 用 fake 宿主服务（含真实 claim
+  语义的 attach 流）+ 真实队列 ops + headless nvim 覆盖（attachWait 参数、首帧 0:20 倒计时、
+  本地递减、`h` 保持 claim + 回答返回、到期释放 claim + 静默关闭、回答 / 取消 / abort 清理、
+  缺失与无首帧降级、blocking 回归），**没有**在真实 rc.3 宿主上驱动 timed 端到端倒计时 /
+  到期释放（与 blocking 超时一样，真机 E2E 未跑）。
 - **锁文件**：只用 Node 24.22.3 跑 `npm install --package-lock-only`；不要用 `npm ci` 去覆盖
   本机 `node_modules`（本轮只更新 lock）。锁内 4 处 `0.3.0-rc.1` 字符串都是 root 的
   `engines.dsh` 与 3 条 `peerDependencies` 范围，不是残留。

@@ -29,7 +29,7 @@ import { registerNvimNotification } from '../kernel/rpc.js'
 const W = (d: AppSlices['agent']) => d as WritableSlice<AppSlices['agent']>
 import type { App, ModelRef, SessionRec } from '../kernel/app.js'
 import { skillsCommand } from './commands/skills.js'
-import { handleQuestionsRequest, holdQuestionsTimeout } from './questions-timeout.js'
+import { expireQuestionsWait, handleQuestionsRequest, holdQuestionsTimeout } from './questions-timeout.js'
 
 /**
  * Send a user message with optional image attachments.
@@ -722,6 +722,7 @@ export function registerNotifications(): void {
   })
   registerNvimNotification('dsh-questions-cancelled', t('提问'), (app) => { app.slices.agent.rejectQuestions('cancelled by user') })
   registerNvimNotification('dsh-questions-hold', t('提问'), (app) => { holdQuestionsTimeout(app) })
+  registerNvimNotification('dsh-questions-timeout-expired', t('提问'), (app) => { expireQuestionsWait(app) })
   registerNvimNotification('dsh-prompt-result', t('输入'), (app, args) => {
     const payload = (args?.[0] ?? {}) as { id?: unknown; value?: unknown }
     const id = typeof payload.id === 'string' ? payload.id : ''

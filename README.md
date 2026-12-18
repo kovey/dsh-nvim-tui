@@ -46,7 +46,7 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
 
 | 依赖 | 要求 | 说明 |
 |---|---|---|
-| [dsh](https://www.npmjs.com/package/@deepseek-ai/dsh) | `>=0.3.0-rc.1 <0.4.0` | 已实测 **0.3.0-rc.3** 隔离宿主上的 headless 启动（`dsh --version` = `0.3.0-rc.3`，exit 0）：**最小 profile（`@deepseek-ai/dsh-base@0.3.0-rc.3` + `dsh-nvim-tui` 打包产物）下 peer 全绑定 rc.3**（`@deepseek-ai/cordis` 4.2.1），rc.3 path-mapped 类型检查 exit 0；`devDependencies` 的 14 个 `@deepseek-ai/dsh-*` 钉 `0.3.0-rc.3`、`@deepseek-ai/cordis` 对齐 `~4.2.1`（共 15 个 `@deepseek-ai/*`），`peerDependencies` 与 `engines.dsh` 仍声明 `>=0.3.0-rc.1 <0.4.0`（兼容 rc.1+ 宿主）；rc.1 → rc.3 对 TUI 消费面**无 breaking**（只有注释改动，见 [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)），rc.3 新增的 user-questions 阻塞超时 UI 已在 TUI 落地（`timeout.id` 倒计时 + `h` 保持，超时到期 / 请求 abort 静默关闭浮窗；无 timeout 或无法 watch 时不显示超时 UI，见下）；**没有**做真实模型对话，也**没有**在 rc.3 上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke（历史真机基线仍是更早的 rc 版本）；完整 profile 未在 rc.3 上验证；0.2.2 及更早系列不再声明兼容（历史记录见 [docs/RC4-ADAPTATION.md](./docs/RC4-ADAPTATION.md)） |
+| [dsh](https://www.npmjs.com/package/@deepseek-ai/dsh) | `>=0.3.0-rc.1 <0.4.0` | 已实测 **0.3.0-rc.3** 隔离宿主上的 headless 启动（`dsh --version` = `0.3.0-rc.3`，exit 0）：**最小 profile（`@deepseek-ai/dsh-base@0.3.0-rc.3` + `dsh-nvim-tui` 打包产物）下 peer 全绑定 rc.3**（`@deepseek-ai/cordis` 4.2.1），rc.3 path-mapped 类型检查 exit 0；`devDependencies` 的 14 个 `@deepseek-ai/dsh-*` 钉 `0.3.0-rc.3`、`@deepseek-ai/cordis` 对齐 `~4.2.1`（共 15 个 `@deepseek-ai/*`），`peerDependencies` 与 `engines.dsh` 仍声明 `>=0.3.0-rc.1 <0.4.0`（兼容 rc.1+ 宿主）；rc.1 → rc.3 对 TUI 消费面**无 breaking**（只有注释改动，见 [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)），rc.3 的 user-questions 超时面两条路径都已在 TUI 落地（blocking `timeout.id` 倒计时 + `h` hold；timed `wait:{callId,timed:true}` 的 `attachWait` claim 倒计时 / `h` 保持 / 到期释放 claim，见下）；**没有**做真实模型对话，也**没有**在 rc.3 上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke（历史真机基线仍是更早的 rc 版本）；完整 profile 未在 rc.3 上验证；0.2.2 及更早系列不再声明兼容（历史记录见 [docs/RC4-ADAPTATION.md](./docs/RC4-ADAPTATION.md)） |
 | [Neovim](https://neovim.io) | 0.9+（推荐 0.10+） | 0.10+ 完整体验（输入框四边框、弹窗提示嵌入边框）；0.9 可运行但降级 |
 | Node.js | `^24.22.3 \|\| >=26.13.1` | 跟随 dsh 0.3.0-rc.1 / rc.3 的 `engines` 要求（逐字一致）；旧 Node 不在支持范围，验证在 Node 24.22.3 上完成；**TUI 启动时主动检查 Node 版本**（`src/kernel/node-version.ts`），不在范围内会在创建 App / boot 之前向 stderr 打印当前版本与 `nvm use 24.22.3` 提示并以 exit 1 退出（`--help` / `--version` 不受影响）；Node 24.22.3 起截断的 zstd 帧解压抛 `Z_BUF_ERROR`，TUI 已把该情况归为 torn → `empty` |
 
@@ -90,16 +90,29 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
   breaking**：devDependencies 的 14 个 `@deepseek-ai/dsh-*` + `cordis`（15 个
   `@deepseek-ai/*`）中 13 个 `lib/` 逐字节一致（12 个 `dsh-*` + `cordis` 4.2.0 → 4.2.1），
   `dsh-tools` 与 `dsh-session-projection` 只有注释改动。
-  唯一新增 API 是 `dsh-user-questions` 的阻塞超时（`user-questions/request` 的
-  `timeout: { id }` 分支 + `watchTimeout` / `holdTimeout`）——**TUI 已接入**：带 `timeout.id`
-  的提问在浮窗第一行显示 `超时倒计时: m:ss` 并在页脚给出 `[h] 保持`，按 `h` 经
-  `dsh-questions-hold` 调 `holdTimeout`，只有宿主返回 `true` 才显示「已保持（不会超时）」
-  （返回 `false` 不误报）；回答 / 取消 / 请求 abort 时停止 watcher，**超时到期 / 请求 abort
-  时 runner 先静默关闭浮窗（`questions_close_silent`，不误发 answered / cancelled）再推进队列**；
-  宿主没有 `userQuestions` 服务或 `watchTimeout`、请求不带 `agent`（无法 watch）时不显示超时
-  UI（不显示无效的 `[h]` 提示 / 键位）；`holdTimeout` 缺失时只显示倒计时；**无 `timeout` 的
-  旧请求行 / 页脚 / 键位完全不变**。smoke 用 fake 宿主服务 + 真实队列 ops + headless nvim
-  覆盖这些路径，**没有**在真实 rc.3 宿主上驱动过端到端超时（见 RC3-ADAPTATION 的验证边界）。
+  唯一新增 API 是 `dsh-user-questions` 的超时面——两条路径 **TUI 都已接入**：
+  - **blocking `timeout: { id }`**（宿主 `ask({ timeoutMs })` 下发，配 `watchTimeout` /
+    `holdTimeout`）：带 `timeout.id` 的提问在浮窗第一行显示 `超时倒计时: m:ss` 并在页脚给出
+    `[h] 保持`，按 `h` 经 `dsh-questions-hold` 调 `holdTimeout`，只有宿主返回 `true` 才显示
+    「已保持（不会超时）」（返回 `false` 不误报）；回答 / 取消 / 请求 abort 时停止 watcher，
+    **超时到期 / 请求 abort 时 runner 先静默关闭浮窗（`questions_close_silent`，不误发
+    answered / cancelled）再推进队列**；宿主没有 `userQuestions` 服务或 `watchTimeout`、请求
+    不带 `agent`（无法 watch）时不显示超时 UI（不显示无效的 `[h]` 提示 / 键位）；`holdTimeout`
+    缺失时只显示倒计时。
+  - **timed `wait: { callId, timed: true }`**（`ask_user_question` 带 `timeout>0` 的前台等待，
+    配 `attachWait(agent, callId, signal)` 流）：打开流即 claim（暂停宿主 deadline），首帧
+    `{ remainingMs }` 驱动同一套倒计时（`mode: 'timed'`、`canHold`），本地每秒递减；按 `h`
+    **保持 claim**（不调 `holdTimeout`、不释放 attach 流）、本地倒计时停止并显示「已保持（不会
+    超时）」，回答仍正常返回 answers；倒计时到 0 且未保持时 Lua 发
+    `dsh-questions-timeout-expired` → runner abort attach 流释放 claim，宿主按自身 deadline
+    结算为 pending、请求 `signal` abort → 静默关闭浮窗（行显示 `等待超时…`，**不留 `0:00`**）；
+    回答 / 取消 / 请求 abort 都会 abort attach 流并清理；`attachWait` 缺失 / 抛错 / 无首帧 /
+    无 `agent` 时降级为旧界面（不崩）。blocking 倒计时到 0 **不**发该通知（行为不变）。
+  - **无 `timeout` / `wait` 的旧请求行 / 页脚 / 键位完全不变**。smoke 用 fake 宿主服务 +
+    真实队列 ops + headless nvim 覆盖两条路径（attachWait 参数 / 首帧 0:20 倒计时 / 本地递减 /
+    `h` 保持 claim / 到期释放 claim + 静默关闭 / 回答取消 abort 清理 / 缺失与无首帧降级 /
+    blocking 回归），**没有**在真实 rc.3 宿主上驱动过端到端超时（blocking 或 timed wait，见
+    RC3-ADAPTATION 的验证边界）。
   **没有**做真机模型对话（隔离 `DSH_HOME` 无 API key），也没有在 rc.3 上
   逐项重跑子代理 / AgentTeam / worktree / MCP 的能力 smoke；完整 profile 未在 rc.3 上验证。
   逐项差异、支持矩阵与未覆盖项见 [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)。
