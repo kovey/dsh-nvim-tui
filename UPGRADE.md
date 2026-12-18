@@ -20,7 +20,7 @@
 
 | 你的现状 | 读这一节 |
 |---|---|
-| nvim-tui v0.7.0（宿主 0.3.0-rc.1） | [v0.7.0 → 下一版（dsh 0.3.0-rc.3 适配；宿主锚点前移）](#v070--下一版dsh-030-rc3-适配宿主锚点前移) |
+| nvim-tui v0.7.0（宿主 0.3.0-rc.1） | [v0.7.0 → v0.7.1（dsh 0.3.0-rc.3 适配；宿主锚点前移）](#v070--v071dsh-030-rc3-适配宿主锚点前移) |
 | nvim-tui v0.6.11（宿主 0.2.2-rc.4） | [v0.6.11 → v0.7.0（dsh 0.3.0-rc.1 适配；宿主锚点前移）](#v0611--v070dsh-030-rc1-适配宿主锚点前移) |
 | nvim-tui v0.6.10（宿主 0.2.2-rc.4） | [v0.6.10 → v0.6.11（approval 多行 reason / unavailable 修复；宿主不变）](#v0610--v0611approval-多行-reason--unavailable-修复宿主不变) |
 | nvim-tui v0.6.9（宿主 0.2.2-rc.4） | [v0.6.9 → v0.6.10（feed 生命周期修复；宿主不变）](#v069--v0610feed-生命周期修复宿主不变) |
@@ -57,7 +57,7 @@
 
 ---
 
-## v0.7.0 → 下一版（dsh 0.3.0-rc.3 适配；宿主锚点前移）
+## v0.7.0 → v0.7.1（dsh 0.3.0-rc.3 适配；宿主锚点前移）
 
 > **结论先行**：宿主动作是「可选升级到 **dsh `0.3.0-rc.3`**」：`devDependencies` 的 14 个
 > `@deepseek-ai/dsh-*` 钉 `0.3.0-rc.3`、`@deepseek-ai/cordis` 对齐 rc.3 实际依赖 `~4.2.1`
@@ -92,7 +92,10 @@
 > 4.2.1）headless 启动 exit 0，rc.3 path-mapped 类型检查 exit 0；**没有**做真机模型对话，
 > 也**没有**在 rc.3 上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力 smoke；完整 profile
 > 未在 rc.3 上验证。逐项差异与支持矩阵见 [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)。
-> 版本号尚未 bump：工作区当前仍是 `0.7.0`，发布时统一。
+> 本版以 **v0.7.1** 发布，版本号已统一：`package.json`、`package-lock.json`、
+> `src/kernel/app.ts` 的 `BUILD_VERSION` 均为 `0.7.1`（`npm version 0.7.1 --no-git-tag-version`）；
+> 适配与修复内容本身在 bump 前的 `0.7.0` 工作树上完成，隔离 profile 验证产物也由该工作树构建
+> （打包产物里的 banner 因此显示 `0.7.0`），功能面与本版一致。
 
 ```bash
 # 1) Node 保持 24.22.3（或 >=26.13.1）：rc.3 与 rc.1 的 engines.node 相同
@@ -103,7 +106,7 @@ npm i -g @deepseek-ai/dsh@0.3.0-rc.3
 dsh --version   # 期望 0.3.0-rc.3
 
 # 3) 升级插件（git/tag 依赖只能用 add 带新 ref 重写；tag 以实际发布为准）
-dsh plugin --profile <name> add "kovey/dsh-nvim-tui#<下一版 tag>"
+dsh plugin --profile <name> add "kovey/dsh-nvim-tui#v0.7.1"
 dsh --profile <name>
 ```
 
@@ -154,7 +157,8 @@ dsh --profile <name>
   语义的 attach 流）+ 真实队列 ops + headless nvim 覆盖（attachWait 参数、首帧 0:20 倒计时、
   本地递减、`h` 保持 claim + 回答返回、到期释放 claim + 静默关闭、回答 / 取消 / abort 清理、
   缺失与无首帧降级、blocking 回归），**没有**在真实 rc.3 宿主上驱动 timed 端到端倒计时 /
-  到期释放（与 blocking 超时一样，真机 E2E 未跑）。
+  到期释放（与 blocking 超时一样，团队自动化 E2E 未跑；用户侧已在真机上手工验证 timed
+  超时的倒计时 / 到期行为——那属于用户真机验证，**不是**团队自动 E2E）。
 - **锁文件**：只用 Node 24.22.3 跑 `npm install --package-lock-only`；不要用 `npm ci` 去覆盖
   本机 `node_modules`（本轮只更新 lock）。锁内 4 处 `0.3.0-rc.1` 字符串都是 root 的
   `engines.dsh` 与 3 条 `peerDependencies` 范围，不是残留。

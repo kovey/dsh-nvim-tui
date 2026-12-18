@@ -44,9 +44,8 @@
 - 对照宿主：`0.3.0-rc.1`（`node_modules/.probe-030rc1`；上一份适配记录见
   [RC1-ADAPTATION.md](./RC1-ADAPTATION.md)）
 - Node 要求：不变 `^24.22.3 || >=26.13.1`；本次验证全部在 Node **24.22.3**（npm 11.19.1）上完成
-- 被测 TUI：`dsh-nvim-tui` `0.7.0`（工作区 `npm run build` 后 `npm pack` 的打包产物；**版本号
-  尚未 bump**，`package.json` / `package-lock.json` / `src/kernel/app.ts` 仍是 `0.7.0`，
-  适配内容随下一版发布）
+- 被测 TUI：`dsh-nvim-tui` `0.7.0`（工作区 `npm run build` 后 `npm pack` 的打包产物；验证在
+  bump 前的 `0.7.0` 工作树上完成，适配内容随 **v0.7.1** 发布）
 - 隔离 probe：`node_modules/.probe-030rc3/`（本地诊断产物，被 `.gitignore` 忽略，不入库）
 
 ## 支持范围

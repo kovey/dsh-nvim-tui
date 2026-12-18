@@ -3,7 +3,7 @@
 本文件记录 dsh-nvim-tui 各版本的改动与新增。版本号遵循语义化约定，
 每个版本标签的附注与本表对应条目一致。
 
-## [Unreleased] — dsh 0.3.0-rc.3
+## [v0.7.1] — 2026-12-18
 
 ### 发布要点
 
@@ -39,8 +39,10 @@ rc.1 → rc.3 对 TUI 消费面**没有 breaking**：devDependencies 的 14 个 
 隔离前缀下的最小 profile
 （`@deepseek-ai/dsh-base@0.3.0-rc.3` + `dsh-nvim-tui` 打包产物，peer 全绑 rc.3 / cordis 4.2.1）
 headless 启动 exit 0（`dsh --version` = `0.3.0-rc.3`），rc.3 path-mapped 类型检查 exit 0。
-版本号尚未 bump：`package.json`、`package-lock.json`、`src/kernel/app.ts` 的 `BUILD_VERSION`
-仍是 `0.7.0`，发布时统一。
+本版作为 **v0.7.1** 发布，版本号已统一：`package.json`、`package-lock.json`、
+`src/kernel/app.ts` 的 `BUILD_VERSION` 均为 `0.7.1`（`npm version 0.7.1 --no-git-tag-version`；
+适配与修复内容本身在 `0.7.0` 工作树上完成，隔离 profile 验证产物也由该工作树构建，见
+[docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)）。
 
 **本版不声称**：没有做 rc.3 真机模型对话（隔离 `DSH_HOME` 无 API key）；没有在 rc.3 宿主上
 逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke（这些包 `lib/` 逐字节一致只能
@@ -48,7 +50,9 @@ headless 启动 exit 0（`dsh --version` = `0.3.0-rc.3`），rc.3 path-mapped �
 亲测 CUA 工具；user-questions 超时 UI（blocking 与 timed 两条路径）只在 fake 宿主服务 +
 headless nvim 的 smoke 上验证过，**没有**在真实 rc.3 宿主上驱动 `ask({ timeoutMs })` 的端到端
 超时 / hold，也**没有**在真实 rc.3 宿主上驱动 timed `ask_user_question`（`wait` + `attachWait`
-claim）的端到端倒计时 / 到期释放。
+claim）的端到端倒计时 / 到期释放。用户侧真机验证（**非团队自动 E2E**）：timed 超时的倒计时 /
+到期行为已由用户在真机上手工验证；团队侧的自动化验证仍只有 fake 宿主服务 + headless nvim 的
+smoke，**没有**在 rc.3 宿主上跑过自动化 E2E。
 
 ### rc.1 → rc.3 变化（TUI 消费面）
 
