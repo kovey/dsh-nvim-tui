@@ -37,6 +37,8 @@ import { resolve as resolvePath } from 'node:path'
 import { mergeOfficial } from '../lib/kernel/app.js'
 import { togglePluginEntry } from '../lib/kernel/plugin-toggle.js'
 import { archiveVisible, nextArchiveMode, parseArchiveMode } from '../lib/sessions/archive-filter.js'
+import { sameProjectCwd } from '../lib/sessions/project-filter.js'
+import { installSessionsCommand, sessionsCommand } from '../lib/sessions/commands/sessions.js'
 import { changeStatus, ledgerRows, ledgerTotals, recordChange, summarize } from '../lib/kernel/change-ledger.js'
 import { systemOpenArgv, systemRevealArgv } from '../lib/commands/commands/deliverables.js'
 import { deliverablePaths, emptyDeliverables, mergePresentedFiles, resolveDeliverablePath } from '../lib/kernel/deliverables.js'
@@ -4526,17 +4528,19 @@ description:
     assert.equal(routed, 5, 'all five filter sites are routed (update this if sites are added)')
   }
 
-  // Archive visibility, three states. The subtle one is `only`: expressing it
+  // Archive visibility, four states. The subtle one is `only`: expressing it
   // by REMOVING ids from the archived set would leave live sessions listed, so
-  // an "archived only" view would silently show the wrong thing. The mapping is
-  // asserted for both input states in every mode.
+  // an "archived only" view would silently show the wrong thing. `current`
+  // hides archived sessions like `hide` and additionally narrows by project cwd
+  // at the row-building sites. The mapping is asserted for both input states in
+  // every mode.
   {
-    for (const mode of ['hide', 'all', 'only'] as const) {
+    for (const mode of ['hide', 'all', 'only', 'current'] as const) {
       const archivedVisible = archiveVisible(true, mode)
       const liveVisible = archiveVisible(false, mode)
-      if (mode === 'hide') {
-        assert.equal(archivedVisible, false, 'hide: archived sessions are hidden')
-        assert.equal(liveVisible, true, 'hide: live sessions are shown')
+      if (mode === 'hide' || mode === 'current') {
+        assert.equal(archivedVisible, false, `${mode}: archived sessions are hidden`)
+        assert.equal(liveVisible, true, `${mode}: live sessions are shown`)
       } else if (mode === 'all') {
         assert.equal(archivedVisible, true, 'all: archived sessions are shown')
         assert.equal(liveVisible, true, 'all: live sessions are shown')
@@ -4545,20 +4549,269 @@ description:
         assert.equal(liveVisible, false, 'only: LIVE sessions are hidden (the whole point)')
       }
     }
-    // The cycle must visit all three and return home.
+    // The cycle must visit all four and return home.
     let m = parseArchiveMode(undefined)
     assert.equal(m, 'hide', 'no argument keeps the historical default')
     const seen = new Set<string>([m])
-    for (let i = 0; i < 3; i += 1) {
+    for (let i = 0; i < 4; i += 1) {
       m = nextArchiveMode(m)
       seen.add(m)
     }
-    assert.deepEqual([...seen].sort(), ['all', 'hide', 'only'], 'the filter cycles through all three states')
-    assert.equal(m, 'hide', 'the cycle returns to its start after three steps')
+    assert.deepEqual([...seen].sort(), ['all', 'current', 'hide', 'only'], 'the filter cycles through all four states')
+    assert.equal(m, 'hide', 'the cycle returns to its start after four steps')
     // Argument parsing: words work, typos must not break the browser.
     assert.equal(parseArchiveMode('all'), 'all', '`all` selects every conversation')
     assert.equal(parseArchiveMode('ONLY'), 'only', 'parsing is case-insensitive')
+    assert.equal(parseArchiveMode('current'), 'current', '`current` selects the current project')
+    assert.equal(parseArchiveMode('CURRENT'), 'current', '`current` is case-insensitive too')
+    assert.equal(parseArchiveMode('当前项目'), 'current', '`当前项目` selects the current project')
     assert.equal(parseArchiveMode('nonsense'), 'hide', 'an unknown word falls back to the default (no error)')
+  }
+
+  // Project cwd matching for /sessions current: canonical realpath compare
+  // (symlinks + relative paths) with a resolve fallback; missing cwd never matches.
+  {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-project-filter-'))
+    try {
+      const baseReal = fs.realpathSync(base)
+      const projectA = path.join(baseReal, 'project-a')
+      const projectB = path.join(baseReal, 'project-b')
+      fs.mkdirSync(projectA)
+      fs.mkdirSync(projectB)
+      const linkA = path.join(baseReal, 'link-to-a')
+      fs.symlinkSync(projectA, linkA)
+      assert.equal(sameProjectCwd(projectA, projectA), true, 'same project path matches')
+      assert.equal(sameProjectCwd(linkA, projectA), true, 'a symlinked path matches the canonical project cwd')
+      assert.equal(sameProjectCwd(path.relative(process.cwd(), projectA), projectA), true, 'a relative cwd matches after canonicalisation')
+      assert.equal(sameProjectCwd(projectB, projectA), false, 'a different project path does not match')
+      assert.equal(sameProjectCwd(undefined, projectA), false, 'an undefined cwd never matches (no leak)')
+      assert.equal(sameProjectCwd('', projectA), false, 'an empty cwd never matches')
+      const gone = path.join(projectA, 'does-not-exist')
+      assert.equal(sameProjectCwd(gone, gone), true, 'a missing path falls back to path.resolve')
+      assert.equal(sameProjectCwd(gone, path.join(projectA, 'other-missing')), false, 'distinct missing paths do not match')
+      assert.equal(sameProjectCwd(`${projectA}/./`, projectA), true, 'trailing slash / dot segments are normalized')
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true })
+    }
+  }
+
+  // /sessions command spec advertises the third argument (`current`) in usage
+  // and completion, with an empty byValue branch (terminal choice).
+  {
+    const specs: Array<{ name: string; usage?: string; args?: Array<{ kind: string; values?: string[]; byValue?: Record<string, unknown> }> }> = []
+    const stub = { registerCommands: (l: unknown[]) => { specs.push(...(l as typeof specs)) } } as never
+    installSessionsCommand(stub)
+    const spec = specs.find((x) => x.name === '/sessions')
+    assert.ok(spec, '/sessions registers its spec')
+    assert.equal(spec?.usage, t('[all|only|current]'), 'usage lists all/only/current')
+    const oneof = spec?.args?.[0]
+    assert.deepEqual(oneof?.values, ['all', 'only', 'current'], 'completion offers all/only/current')
+    assert.deepEqual(oneof?.byValue?.['current'], [], 'current is a terminal choice (no further args)')
+  }
+
+  // /sessions current filters EVERY source by the active session's canonical
+  // cwd: workspace rows/sessions, ungrouped live, historyHeaders and
+  // historyById other-dir rows; hidden workspaces still account their ids in
+  // `inWs` (no duplicate, no cross-project leak). The filter row is always
+  // present (even with nothing archived) and cycles through all four modes.
+  {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-sessions-current-'))
+    try {
+      const baseReal = fs.realpathSync(base)
+      const projectA = path.join(baseReal, 'project-a')
+      const projectB = path.join(baseReal, 'project-b')
+      fs.mkdirSync(projectA)
+      fs.mkdirSync(projectB)
+      const linkA = path.join(baseReal, 'link-a')
+      fs.symlinkSync(projectA, linkA)
+      const workspaces = [
+        { id: 'ws-a', title: 'ProjA', path: linkA, sessionIds: ['session-a1', 'session-a2'] },
+        { id: 'ws-b', title: 'ProjB', path: projectB, sessionIds: ['session-b1'] },
+      ]
+      const liveMap = new Map<string, { title?: string; handle: { agent: { session: { header: { cwd: string } } } } }>([
+        ['session-a1', { title: 'Cur active', handle: { agent: { session: { header: { cwd: projectA } } } } }],
+        ['session-a2', { title: 'Cur archived', handle: { agent: { session: { header: { cwd: projectA } } } } }],
+        ['session-a3', { title: 'Cur ungrouped', handle: { agent: { session: { header: { cwd: projectA } } } } }],
+        ['session-b1', { title: 'Other ws', handle: { agent: { session: { header: { cwd: projectB } } } } }],
+        ['session-b2', { title: 'Other live', handle: { agent: { session: { header: { cwd: projectB } } } } }],
+      ])
+      const liveSessions = [
+        { id: 'session-a1', header: { cwd: projectA } },
+        { id: 'session-a2', header: { cwd: projectA } },
+        { id: 'session-a3', header: { cwd: projectA } },
+        { id: 'session-b1', header: { cwd: projectB } },
+        { id: 'session-b2', header: { cwd: projectB } },
+        { id: 'session-undef', header: {} },
+        { id: 'session-sub', header: { cwd: projectA, origin: 'subagent' } },
+      ]
+      const historyHeaders = [
+        { id: 'session-hA', title: 'HistA', cwd: projectA },
+        { id: 'session-hB', title: 'HistB', cwd: projectB },
+      ]
+      const historyById = new Map<string, { id: string; title?: string; cwd?: string }>([
+        ['session-a1', { id: 'session-a1', title: 'Cur active', cwd: projectA }],
+        ['session-a2', { id: 'session-a2', title: 'Cur archived', cwd: projectA }],
+        ['session-b1', { id: 'session-b1', title: 'Other ws', cwd: projectB }],
+        ['session-hA', { id: 'session-hA', title: 'HistA', cwd: projectA }],
+        ['session-hB', { id: 'session-hB', title: 'HistB', cwd: projectB }],
+        ['session-dA', { id: 'session-dA', title: 'OtherDirA', cwd: projectA }],
+        ['session-dB', { id: 'session-dB', title: 'OtherDirB', cwd: projectB }],
+        ['session-undef', { id: 'session-undef', title: 'No cwd' }],
+      ])
+      const runSessions = async (arg: string | undefined, archivedIds: string[], picks: Array<string | null> = [null]) => {
+        const picked: Array<{ title: string; rows: Array<{ label: string; value: string }> }> = []
+        let pickIdx = 0
+        const app = {
+          slices: {
+            sessions: {
+              activeId: 'session-a1',
+              live: liveMap,
+              historyHeaders,
+              historyById,
+              refreshHistory: async () => {},
+              refreshList: () => {},
+            },
+          },
+          svc: (name: string) => name === 'workspaceRegistry'
+            ? { list: () => workspaces, archivedSessionIds: archivedIds }
+            : undefined,
+          liveSessions: {
+            get: (id: string) => liveSessions.find((s) => s.id === id),
+            list: () => liveSessions,
+          },
+          openPicker: async (title: string, rows: Array<{ label: string; value: string }>) => {
+            picked.push({ title, rows })
+            const pick = picks[pickIdx] ?? null
+            pickIdx += 1
+            return pick
+          },
+          notice: () => {},
+        }
+        await sessionsCommand(app as never, arg)
+        return picked
+      }
+      const current = await runSessions('current', ['session-a2'])
+      const curRows = current[0]?.rows ?? []
+      const curValues = curRows.map((r) => r.value)
+      assert.ok(curValues.includes('ws:ws-a'), 'current: the matching workspace (symlink path) is shown')
+      assert.ok(!curValues.includes('ws:ws-b'), 'current: other-project workspace is hidden')
+      assert.ok(curValues.includes('sess:session-a1'), 'current: active project session shown')
+      assert.ok(curValues.includes('sess:session-a3'), 'current: ungrouped live session of this project shown')
+      assert.ok(curValues.includes('sess:session-hA'), 'current: historyHeader of this project shown')
+      assert.ok(curValues.includes('sess:session-dA'), 'current: historyById other-dir session of this project shown')
+      assert.ok(!curValues.includes('sess:session-a2'), 'current: archived session is hidden (archiveVisible current)')
+      assert.ok(!curValues.includes('sess:session-b1'), 'current: session in another project workspace never leaks')
+      assert.ok(!curValues.includes('sess:session-b2'), 'current: live session of another project never leaks')
+      assert.ok(!curValues.includes('sess:session-hB'), 'current: historyHeader of another project never leaks')
+      assert.ok(!curValues.includes('sess:session-dB'), 'current: historyById other-dir of another project never leaks')
+      assert.ok(!curValues.includes('sess:session-undef'), 'current: a session with no cwd never leaks in')
+      assert.ok(!curValues.includes('sess:session-sub'), 'current: subagent sessions stay hidden')
+      assert.equal(curValues.filter((v) => v === 'sess:session-a1').length, 1, 'current: no duplicate rows')
+      assert.ok(curRows.some((r) => r.value === 'act:filter' && r.label.includes('筛选：仅当前项目')),
+        'current: filter row shows the current-project label')
+      // Old modes keep their archive semantics (no cwd filtering added to hide/all/only).
+      const hide = await runSessions(undefined, ['session-a2'])
+      const hideValues = hide[0]?.rows.map((r) => r.value) ?? []
+      assert.ok(hideValues.includes('sess:session-b1'), 'hide keeps other-project sessions reachable (existing behavior)')
+      assert.ok(!hideValues.includes('sess:session-a2'), 'hide still hides archived sessions')
+      const all = await runSessions('all', ['session-a2'])
+      const allValues = all[0]?.rows.map((r) => r.value) ?? []
+      assert.ok(allValues.includes('sess:session-a2'), 'all still shows archived sessions')
+      const only = await runSessions('only', ['session-a2'])
+      const onlyValues = only[0]?.rows.map((r) => r.value) ?? []
+      assert.ok(onlyValues.includes('sess:session-a2'), 'only still shows archived sessions')
+      assert.ok(!onlyValues.includes('sess:session-a1'), 'only happens to hide live sessions')
+      // The filter row appears even when nothing is archived (the old
+      // `archived.size > 0` gate made `current` unreachable on a clean repo).
+      const noArchive = await runSessions(undefined, [])
+      assert.ok(noArchive[0]?.rows.some((r) => r.value === 'act:filter'), 'filter row appears even when nothing is archived (TC-008)')
+      // Enter on the filter row cycles and reopens: only → current, current → hide.
+      const cycled = await runSessions('only', [], ['act:filter', null])
+      assert.equal(cycled.length, 2, 'choosing the filter row reopens the sessions browser')
+      assert.ok(cycled[1]?.rows.some((r) => r.value === 'act:filter' && r.label.includes('筛选：仅当前项目')),
+        'filter row Enter from only lands on current and reopens')
+      const back = await runSessions('current', [], ['act:filter', null])
+      assert.ok(back[1]?.rows.some((r) => r.value === 'act:filter' && r.label.includes('筛选：隐藏已归档')),
+        'filter row Enter on current cycles back to hide and reopens')
+      // Ungrouped sub-picker obeys the same project filter.
+      const ungrouped = await runSessions('current', ['session-a2'], ['ws:none', null])
+      assert.equal(ungrouped.length, 2, 'ws:none opens the ungrouped sub-picker')
+      const uValues = ungrouped[1]?.rows.map((r) => r.value) ?? []
+      assert.ok(uValues.includes('sess:session-a3'), 'current ungrouped picker lists this project live session')
+      assert.ok(uValues.includes('sess:session-dA'), 'current ungrouped picker lists this project history session')
+      assert.ok(!uValues.includes('sess:session-b2'), 'current ungrouped picker never leaks another project session')
+      assert.ok(!uValues.includes('sess:session-b1'), 'grouped other-project session stays out')
+      assert.ok(!uValues.includes('sess:session-hB'), 'historyHeader other project stays out')
+      assert.ok(!uValues.includes('sess:session-a1'), 'grouped session stays out of ungrouped')
+      // No active session: activeSessionCwd falls back to process.cwd().
+      const wsCwd = process.cwd()
+      const noActiveRows: Array<{ label: string; value: string }> = []
+      const noActive = {
+        slices: {
+          sessions: {
+            activeId: null,
+            live: new Map(),
+            historyHeaders: [{ id: 'session-hcwd', title: 'Here', cwd: wsCwd }],
+            historyById: new Map([['session-hcwd', { id: 'session-hcwd', title: 'Here', cwd: wsCwd }]]),
+            refreshHistory: async () => {},
+            refreshList: () => {},
+          },
+        },
+        svc: (name: string) => name === 'workspaceRegistry'
+          ? {
+            list: () => [
+              { id: 'ws-here', title: 'Here', path: wsCwd, sessionIds: [] },
+              { id: 'ws-other', title: 'Other', path: projectB, sessionIds: [] },
+            ],
+            archivedSessionIds: [],
+          }
+          : undefined,
+        liveSessions: {
+          get: () => undefined,
+          list: () => [
+            { id: 'session-live-here', header: { cwd: wsCwd } },
+            { id: 'session-live-other', header: { cwd: projectB } },
+          ],
+        },
+        openPicker: async (_title: string, rows: Array<{ label: string; value: string }>) => { noActiveRows.push(...rows); return null },
+        notice: () => {},
+      }
+      await sessionsCommand(noActive as never, 'current')
+      const noActiveValues = noActiveRows.map((r) => r.value)
+      assert.ok(noActiveValues.includes('ws:ws-here'), 'no active session: current falls back to process.cwd()')
+      assert.ok(!noActiveValues.includes('ws:ws-other'), 'no active session: other-project workspace hidden')
+      assert.ok(noActiveValues.includes('sess:session-live-here'), 'no active session: process.cwd() live session shown')
+      assert.ok(!noActiveValues.includes('sess:session-live-other'), 'no active session: other live session hidden')
+      assert.ok(noActiveValues.includes('sess:session-hcwd'), 'no active session: process.cwd() history shown')
+      // activeSessionCwd prefers the workingDirectory service over header.cwd.
+      const wdRows: Array<{ label: string; value: string }> = []
+      const wdApp = {
+        slices: {
+          sessions: {
+            activeId: 'session-a1',
+            live: new Map([['session-a1', { handle: { agent: { session: { header: { cwd: projectA } } } } }]]),
+            historyHeaders: [],
+            historyById: new Map(),
+            refreshHistory: async () => {},
+            refreshList: () => {},
+          },
+        },
+        svc: (name: string) => name === 'workingDirectory'
+          ? { get: () => projectB }
+          : name === 'workspaceRegistry'
+            ? { list: () => workspaces, archivedSessionIds: [] }
+            : undefined,
+        liveSessions: { get: () => undefined, list: () => [] },
+        openPicker: async (_title: string, rows: Array<{ label: string; value: string }>) => { wdRows.push(...rows); return null },
+        notice: () => {},
+      }
+      await sessionsCommand(wdApp as never, 'current')
+      const wdValues = wdRows.map((r) => r.value)
+      assert.ok(wdValues.includes('ws:ws-b'), 'current uses activeSessionCwd (workingDirectory service) over header.cwd')
+      assert.ok(!wdValues.includes('ws:ws-a'), 'header.cwd is not used when workingDirectory overrides it')
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true })
+    }
   }
 
   // The change LEDGER accumulates; `recentDiffs` overwrites. That difference is

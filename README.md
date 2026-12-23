@@ -150,7 +150,7 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
 - **文件改动**：write / edit 等工具调用自动渲染 `✎ 路径 (+N −M)` 统一 diff；
   `/changes` 汇总本会话改动，`/diff` 左右对照审阅；`/files` 打开 netrw 文件树，
   `/preview` 只读预览，`/upload` 把本地文件作为 durable 附件发送。
-- **会话管理**：`/sessions` 工作区分组浏览器、`/fork` 分叉、`/btw` 侧问、
+- **会话管理**：`/sessions` 工作区分组浏览器（`/sessions current` 只看当前项目会话）、`/fork` 分叉、`/btw` 侧问、
   `/queue` 消息队列、`/search` 跨会话搜索、`/cwd` 切换工作目录；`/outline`
   回合大纲；启动自动续上次活跃会话（类似 `claude --continue`）。
 - **子代理与工作流**：`/subagents` 目录 + 对话窗（边跑边看，可续聊 continuable

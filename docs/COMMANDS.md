@@ -16,7 +16,7 @@
 | `/quit` | `/exit` 别名 |
 | `/restart` | 重启 dsh 进程（硬兜底 9s） |
 | `/help` | 弹出全部命令（`Enter` 填入输入框） |
-| `/sessions [all\|only]` | 工作区分组 + 未分组 + 归档筛选的会话浏览器：打开 / 重命名 / 归档 / 移入工作区，`all` 含归档、`only` 只看归档 |
+| `/sessions [all\|only\|current]` | 工作区分组 + 未分组 + 归档筛选的会话浏览器：打开 / 重命名 / 归档 / 移入工作区，`all` 含归档、`only` 只看归档、`current` 仅当前项目（隐藏归档） |
 | `/panel` | 展开 / 收起活动面板（同 `<C-o>`） |
 | `/settings [form [ns] \| edit \| key \| set <ns> <key.path> <value>]` | 设置总览；`form` 选命名空间后逐字段交互修改；`edit` 打开 `settings.yaml`；`key` 打开凭证文件；`set` 类型化写入 |
 | `/account [login\|logout\|usage\|topup]` | DeepSeek 账号：状态 / 余额 / 浏览器登录 / 退出 / 用量或充值页 |

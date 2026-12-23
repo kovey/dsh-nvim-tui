@@ -3,7 +3,8 @@
  *
  * The browser historically had ONE mode: archived sessions were hidden. dsh
  * 0.2.0's Web/desktop UI gained a three-state filter (hide archived / all /
- * only archived), and this module gives the TUI the same three states.
+ * only archived), and this module gives the TUI those three states plus
+ * `current` (current project only, archived hidden).
  *
  * WHY A MODE OVER "just pass the archived set": every filter site asks
  * `archived.has(id)` and skips. "Show all" and "only archived" cannot both be
@@ -14,8 +15,8 @@
  *
  * @module dsh-nvim-tui/sessions/archive-filter
  */
-/** The three states, in the order the UI cycles through them. */
-export declare const ARCHIVE_MODES: readonly ['hide', 'all', 'only'];
+/** The four states, in the order the UI cycles through them. */
+export declare const ARCHIVE_MODES: readonly ['hide', 'all', 'only', 'current'];
 export type ArchiveMode = (typeof ARCHIVE_MODES)[number];
 /**
  * Should a session with this archive state appear under `mode`?

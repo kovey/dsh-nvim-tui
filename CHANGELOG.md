@@ -3,6 +3,32 @@
 本文件记录 dsh-nvim-tui 各版本的改动与新增。版本号遵循语义化约定，
 每个版本标签的附注与本表对应条目一致。
 
+## [Unreleased]
+
+### Added · `/sessions current` 仅当前项目会话
+
+`/sessions` 新增第四个筛选模式 `current`：只展示当前项目（`activeSessionCwd(app)`：活跃会话
+的 `workingDirectory` 服务值，回退 `session.header.cwd`，无活跃会话回退 `process.cwd()`）的
+会话，并照常隐藏已归档会话。
+
+- **参数与补全**：`/sessions current`（大小写不敏感，中文别名 `当前项目`）；命令 usage 与
+  补全同时列出 `all|only|current`；未知词仍回退默认 `hide`；`/sessions`（默认）、`all`、`only`
+  的既有归档筛选语义**完全不变**。
+- **cwd 规范化比较**：新增纯函数 `sameProjectCwd(cwd, currentCwd)`（`src/sessions/project-filter.ts`），
+  用 `realpathSync`（路径不存在时回退 `path.resolve`）规范化后再比较，符号链接（如 macOS
+  `/tmp` → `/private/tmp`）与相对路径都能匹配到同一项目；`undefined`/空 cwd 一律不匹配，
+  不把无目录会话漏进当前项目视图。
+- **所有来源一致过滤**：工作区行（仅匹配 `w.path` 的工作区；`inWs` 仍收集全部工作区的
+  sessionIds 防重复）、未分组 live（`header.cwd`）、`historyHeaders`（`h.cwd`）、
+  `historyById` 其他目录行（`h.cwd`）以及「未分组」子选择器都按同一 cwd 匹配；其他项目会话
+  不会泄漏、同一会话不重复显示。
+- **筛选行常驻**：`🔎 筛选：…（Enter 切换）` 不再只在存在已归档会话时出现（否则没有归档的
+  仓库无法切到 `current`）；`current` 标签为「筛选：仅当前项目」；Enter 循环
+  `hide → all → only → current → hide` 并重开浏览器。
+- smoke 覆盖 `parseArchiveMode('current')`、四态 cycle、`archiveVisible` 的 current 两态、
+  `sameProjectCwd`（符号链接 / 相对路径 / 不同路径 / undefined / 不存在路径回退）、命令
+  args 含 `current`，并用 fake app 直接断言 current 对所有来源的过滤与不泄漏 / 不重复。
+
 ## [v0.7.1] — 2026-12-18
 
 ### 发布要点

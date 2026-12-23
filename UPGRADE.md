@@ -20,6 +20,7 @@
 
 | 你的现状 | 读这一节 |
 |---|---|
+| nvim-tui v0.7.1（宿主 0.3.0-rc.3） | [v0.7.1 → 下一版（/sessions current；宿主不变）](#v071--下一版sessions-current宿主不变) |
 | nvim-tui v0.7.0（宿主 0.3.0-rc.1） | [v0.7.0 → v0.7.1（dsh 0.3.0-rc.3 适配；宿主锚点前移）](#v070--v071dsh-030-rc3-适配宿主锚点前移) |
 | nvim-tui v0.6.11（宿主 0.2.2-rc.4） | [v0.6.11 → v0.7.0（dsh 0.3.0-rc.1 适配；宿主锚点前移）](#v0611--v070dsh-030-rc1-适配宿主锚点前移) |
 | nvim-tui v0.6.10（宿主 0.2.2-rc.4） | [v0.6.10 → v0.6.11（approval 多行 reason / unavailable 修复；宿主不变）](#v0610--v0611approval-多行-reason--unavailable-修复宿主不变) |
@@ -54,6 +55,33 @@
 | nvim-tui ≤ v0.3.4（宿主 0.1.2-rc.1） | [v0.3.4 → v0.4.0（含宿主 0.1.2-rc.1 → 0.1.5-rc.1）](#v034--v040含宿主-012-rc1--015-rc1) |
 | nvim-tui v0.4.0 已升（宿主仍 0.1.2-rc.1） | 同上（宿主段落必读：peer 锚点已改为 `^0.1.5-rc.1`） |
 | 仅升级宿主 dsh（插件版本不变） | 见下方历史小节 |
+
+---
+
+## v0.7.1 → 下一版（/sessions current；宿主不变）
+
+> **结论先行**：宿主与 Node 都不变（`engines.dsh` / `engines.node` 不动）；这是无破坏的 TUI
+> 功能新增 —— `/sessions` 增加第四个筛选参数 `current`：只展示当前项目会话，并照常隐藏已归档
+> 会话。既有 `/sessions`（默认 `hide`）、`/sessions all`、`/sessions only` 的归档筛选语义
+> **完全不变**。版本号尚未 bump：`package.json`、`package-lock.json`、`src/kernel/app.ts` 的
+> `BUILD_VERSION` 仍为 `0.7.1`，发布时统一。
+
+### 你需要做什么
+
+- **无需迁移**：升级插件即可（发布后 `dsh plugin --profile <name> add "kovey/dsh-nvim-tui#<新 tag>"`）。
+- **只看当前项目会话**：运行 `/sessions current`（大小写不敏感，中文别名 `当前项目`）；或在
+  浏览器里对 `🔎 筛选：…（Enter 切换）` 行按 Enter 循环
+  `hide → all → only → current → hide`（切换后自动重开浏览器）。
+- **筛选行现在始终显示**：以前只在存在已归档会话时出现；现在没有归档的仓库也能切到 `current`
+  （也仍能看到 `hide` / `all` / `only` 的标签变化）。
+- **当前项目口径**：`activeSessionCwd(app)`——活跃会话的 `workingDirectory` 服务值，回退
+  `session.header.cwd`，无活跃会话回退 `process.cwd()`。cwd 经 `realpathSync` 规范化后比较
+  （路径不存在时回退 `path.resolve`），符号链接与相对路径按同一项目处理；没有 cwd 的会话
+  不会出现在 `current` 视图里。
+- **来源全覆盖**：工作区分组（仅匹配路径的工作区项；所有工作区的会话 id 仍全量计入防重复）、
+  未分组 live（`header.cwd`）、`historyHeaders`（`h.cwd`）、`historyById` 其他目录行
+  （`h.cwd`）以及「未分组」子选择器都按同一 cwd 匹配；其他项目会话不会泄漏、同一会话不重复
+  显示。
 
 ---
 
