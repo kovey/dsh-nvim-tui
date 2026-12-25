@@ -46,7 +46,7 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
 
 | 依赖 | 要求 | 说明 |
 |---|---|---|
-| [dsh](https://www.npmjs.com/package/@deepseek-ai/dsh) | `>=0.3.0-rc.1 <0.4.0` | 已实测 **0.3.0-rc.3** 隔离宿主上的 headless 启动（`dsh --version` = `0.3.0-rc.3`，exit 0）：**最小 profile（`@deepseek-ai/dsh-base@0.3.0-rc.3` + `dsh-nvim-tui` 打包产物）下 peer 全绑定 rc.3**（`@deepseek-ai/cordis` 4.2.1），rc.3 path-mapped 类型检查 exit 0；`devDependencies` 的 14 个 `@deepseek-ai/dsh-*` 钉 `0.3.0-rc.3`、`@deepseek-ai/cordis` 对齐 `~4.2.1`（共 15 个 `@deepseek-ai/*`），`peerDependencies` 与 `engines.dsh` 仍声明 `>=0.3.0-rc.1 <0.4.0`（兼容 rc.1+ 宿主）；rc.1 → rc.3 对 TUI 消费面**无 breaking**（只有注释改动，见 [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)），rc.3 的 user-questions 超时面两条路径都已在 TUI 落地（blocking `timeout.id` 倒计时 + `h` hold；timed `wait:{callId,timed:true}` 的 `attachWait` claim 倒计时 / `h` 保持 / 到期释放 claim，见下）；**没有**做真实模型对话，也**没有**在 rc.3 上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke（历史真机基线仍是更早的 rc 版本）；完整 profile 未在 rc.3 上验证；0.2.2 及更早系列不再声明兼容（历史记录见 [docs/RC4-ADAPTATION.md](./docs/RC4-ADAPTATION.md)） |
+| [dsh](https://www.npmjs.com/package/@deepseek-ai/dsh) | `>=0.3.0-rc.1 <0.4.0` | 已实测 **0.3.0-rc.3** 隔离宿主上的 headless 启动（`dsh --version` = `0.3.0-rc.3`，exit 0）：**最小 profile（`@deepseek-ai/dsh-base@0.3.0-rc.3` + `dsh-nvim-tui` 打包产物）下 peer 全绑定 rc.3**（`@deepseek-ai/cordis` 4.2.1），rc.3 path-mapped 类型检查 exit 0；`devDependencies` 的 15 个 `@deepseek-ai/dsh-*` 钉 `0.3.0-rc.3`（含 TUI 为官方账号 OAuth 回调挂载的 `@deepseek-ai/dsh-host-webserver`）、`@deepseek-ai/cordis` 对齐 `~4.2.1`（共 16 个 `@deepseek-ai/*`），`peerDependencies` 与 `engines.dsh` 仍声明 `>=0.3.0-rc.1 <0.4.0`（兼容 rc.1+ 宿主）；rc.1 → rc.3 对 TUI 消费面**无 breaking**（只有注释改动，见 [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)），rc.3 的 user-questions 超时面两条路径都已在 TUI 落地（blocking `timeout.id` 倒计时 + `h` hold；timed `wait:{callId,timed:true}` 的 `attachWait` claim 倒计时 / `h` 保持 / 到期释放 claim，见下）；**没有**做真实模型对话，也**没有**在 rc.3 上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke（历史真机基线仍是更早的 rc 版本）；完整 profile 未在 rc.3 上验证；0.2.2 及更早系列不再声明兼容（历史记录见 [docs/RC4-ADAPTATION.md](./docs/RC4-ADAPTATION.md)） |
 | [Neovim](https://neovim.io) | 0.9+（推荐 0.10+） | 0.10+ 完整体验（输入框四边框、弹窗提示嵌入边框）；0.9 可运行但降级 |
 | Node.js | `^24.22.3 \|\| >=26.13.1` | 跟随 dsh 0.3.0-rc.1 / rc.3 的 `engines` 要求（逐字一致）；旧 Node 不在支持范围，验证在 Node 24.22.3 上完成；**TUI 启动时主动检查 Node 版本**（`src/kernel/node-version.ts`），不在范围内会在创建 App / boot 之前向 stderr 打印当前版本与 `nvm use 24.22.3` 提示并以 exit 1 退出（`--help` / `--version` 不受影响）；Node 24.22.3 起截断的 zstd 帧解压抛 `Z_BUF_ERROR`，TUI 已把该情况归为 torn → `empty` |
 
@@ -157,6 +157,12 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
   子代理）；`/workflow` 查看阶段树。
 - **多模态识图**：原生 image 直发；当前模型不支持图像时自动临时切到官方识图模型，
   回合结束切回。`<C-v>` 读剪贴板图片、`/image` 指定文件。
+- **DeepSeek 账号登录与默认模型**：`/account login` 复用官方账号插件，经 TUI 挂载的
+  loopback `dsh-host-webserver` 回调完成浏览器授权；登录成功后按官方等价规则初始化
+  默认模型（已配置第三方 API Key 时保留当前默认，已保存的账号模型与 reasoningEffort
+  仍可用则保留）；`/models` 与 `/model` 对 `deepseek-account` 使用宿主动态模型目录。
+  详见 [docs/ACCOUNT-LOGIN.md](./docs/ACCOUNT-LOGIN.md)（自动化 smoke 用 fake 宿主，
+  真实浏览器登录需手工验证）。
 - **输入效率**：`@` 文件 / `@session` 引用；`/` 命令补全（含宿主与插件注册的命令）；
   精确短语走自然语言命令，模糊语句交给模型判断是否执行（`tui_command` 工具）。
 - **模型与状态栏**：模型 · effort · 缓存命中 · 上下文占用 · TTFT / tok/s · 成本 ·
@@ -257,6 +263,7 @@ npm run e2e -- "你好，请只回复：收到"   # 真模型回归（需 dsh �
 | [docs/COMMANDS.md](./docs/COMMANDS.md) | 斜杠命令完整参考 |
 | [docs/CONFIG.md](./docs/CONFIG.md) | 配置项、环境变量、主题、难度路由、headless |
 | [docs/EXT-API.md](./docs/EXT-API.md) | 插件开放接口（Node / Lua 两面） |
+| [docs/ACCOUNT-LOGIN.md](./docs/ACCOUNT-LOGIN.md) | 官方账号浏览器登录（loopback host-webserver）、默认模型规则与账号动态模型目录 |
 | [docs/RC1-ADAPTATION.md](./docs/RC1-ADAPTATION.md) | dsh 0.3.0-rc.1 支持范围、rc.4→rc.1 差异与 Web/Desktop 边界 |
 | [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md) | dsh 0.3.0-rc.3 支持范围、rc.1→rc.3 差异、CUA 的 Web/Desktop 边界与 user-questions 超时 API |
 | [docs/RC4-ADAPTATION.md](./docs/RC4-ADAPTATION.md) | dsh 0.2.2-rc.4 支持范围与 rc2→rc4 差异（历史） |

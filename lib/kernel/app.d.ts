@@ -78,7 +78,16 @@ export interface ServiceMap {
         resolve?: (ref: string) => Promise<{
             value?: unknown;
         } | undefined>;
+        describe?: (ref: string) => Promise<{
+            configured?: boolean;
+        }>;
     };
+    /** Loopback host webserver (dsh-host-webserver): browser OAuth callback origin. */
+    webServer: {
+        getOrigin?: () => string;
+    };
+    /** Host default model selection (also exposed on runtimeCtx). */
+    agentDefaultModel: ModelSelection;
     /** Per-Session working directory (dsh 0.2.1+; assembled by dsh-base). Absent
      *  on older hosts, so every use is optional-chained. */
     workingDirectory: WorkingDirectoryService;

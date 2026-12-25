@@ -19,7 +19,7 @@
 | `/sessions [all\|only\|current]` | 工作区分组 + 未分组 + 归档筛选的会话浏览器：打开 / 重命名 / 归档 / 移入工作区，`all` 含归档、`only` 只看归档、`current` 仅当前项目（隐藏归档） |
 | `/panel` | 展开 / 收起活动面板（同 `<C-o>`） |
 | `/settings [form [ns] \| edit \| key \| set <ns> <key.path> <value>]` | 设置总览；`form` 选命名空间后逐字段交互修改；`edit` 打开 `settings.yaml`；`key` 打开凭证文件；`set` 类型化写入 |
-| `/account [login\|logout\|usage\|topup]` | DeepSeek 账号：状态 / 余额 / 浏览器登录 / 退出 / 用量或充值页 |
+| `/account [login\|logout\|usage\|topup]` | DeepSeek 账号：状态 / 余额 / 官方浏览器登录（经宿主 `webServer` loopback 回调）/ 退出 / 用量或充值页；登录成功按官方规则初始化默认模型（已配置第三方 API Key 时保留当前默认） |
 | `/deps [install]` | 依赖体检（缺什么 / 一键装配）；`/search` 的索引服务也由它装配 |
 | `/locale [zh\|en]` | 界面语言（runner 侧文案；nvim 侧按键提示仍为中文） |
 
@@ -64,8 +64,8 @@
 
 | 命令 | 说明 |
 |---|---|
-| `/model [provider/model]` | 无参浮窗选择，带参直接切换；热切并持久化为默认 |
-| `/models` | 模型 / 供应商目录（活路由 + 可配置 provider + 图像能力标记） |
+| `/model [provider/model]` | 无参浮窗选择，带参直接切换；热切并持久化为默认；`deepseek-account` 用宿主动态模型目录校验 |
+| `/models` | 模型 / 供应商目录（活路由 + 可配置 provider + 图像能力标记）；`deepseek-account` 展示宿主动态目录 |
 | `/effort off\|high\|max\|auto` | 推理等级 |
 | `/difficulty [easy\|medium\|hard\|auto\|off]` | 按任务难度自动选模型；回合结束自动切回（详见 [CONFIG.md](./CONFIG.md#难度路由)） |
 | `/preset [id]` | agent 预设（需 agent-presets 行；仅未开始回合的会话可切换） |

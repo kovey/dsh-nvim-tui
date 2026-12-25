@@ -1,4 +1,8 @@
+import type { LlmService } from '../../kernel/types.js';
 import type { App } from '../../kernel/app.js';
+/** Resolve the llm service through the typed registry or the runtime context
+ *  (fake hosts in tests may expose only one of the two access paths). */
+export declare const llmServiceOf: (app: App) => LlmService | undefined;
 /** Settings namespace for one provider route. The route id and the settings
  *  section name are NOT derivable from each other — 0.1.5 ships provider
  *  `deepseek-official` with ns `llm-deepseek` — so resolve it from the host's
@@ -10,6 +14,11 @@ export declare const providerSettingsNs: (app: App, providerId: string) => strin
  *  (or the `llm-<provider>` fallback). Best-effort: returns [] when the section
  *  is absent or the schema is unrecognized; never throws. */
 export declare const configuredModels: (app: App, providerId: string, settingsNs?: string) => string[];
+/** Catalog for one provider: `deepseek-account` advertises its served models
+ *  dynamically through `llm.listModels` (the account /models listing), while
+ *  every other provider keeps the static settings catalog. Best-effort: an
+ *  absent/empty/failed listing yields [] (never throws). */
+export declare const providerCatalogModels: (app: App, providerId: string, settingsNs?: string) => Promise<string[]>;
 /** Shared catalog rows for the /models directory AND the /model picker:
  *  current header (`act:current`), provider group rows (`prov:<id>`),
  *  switchable model rows (`switch:{provider,model}`). null = llm service

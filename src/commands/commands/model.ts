@@ -2,8 +2,7 @@
  *  wired by the commands module index). */
 import { t, tf } from '../../kernel/i18n.js'
 import { applyModelSelection } from '../core.js'
-import { configuredModels, modelCatalogRows, providerSettingsNs } from './models.js'
-import type { LlmService } from '../../kernel/types.js'
+import { llmServiceOf, modelCatalogRows, providerCatalogModels, providerSettingsNs } from './models.js'
 import type { App } from '../../kernel/app.js'
 
 
@@ -23,7 +22,7 @@ export const pickModel = async (app: App, arg: string | undefined): Promise<void
     const model = parts.length === 2 ? (part1 ?? part0) : part0
     // provider must be a LIVE provider id — a bogus id used to be persisted
     // straight into the default-model selection (writing corrupt config).
-    const llm = app.runtimeCtx.get('llm') as LlmService | undefined
+    const llm = llmServiceOf(app)
     if (llm !== undefined) {
       const live = llm.listProviders?.() ?? []
       if (!live.some((p) => String(p.id ?? p.provider ?? '') === provider)) {
@@ -31,7 +30,7 @@ export const pickModel = async (app: App, arg: string | undefined): Promise<void
         return
       }
       // When the catalog IS enumerable, the model id must be in it.
-      const models = configuredModels(app, provider, providerSettingsNs(app, provider))
+      const models = await providerCatalogModels(app, provider, providerSettingsNs(app, provider))
       if (models.length > 0 && !models.includes(model)) {
         app.notice(tf('未知模型: {0}（provider {1} 的目录不含它；用 /models 查看）', [model, provider]))
         return

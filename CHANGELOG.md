@@ -5,6 +5,37 @@
 
 ## [Unreleased]
 
+### Added · 官方账号浏览器登录 + 默认模型官方逻辑 + `/models` 账号动态目录
+
+复用官方 DeepSeek 账号插件与默认模型规则，修复 TUI 无 `webServer` 时 `/account login`
+必然失败的问题。
+
+- **挂载 loopback host-webserver**：`cordis.patch.yml` 新增行
+  `nvim-tui-oauth-callback`（`@deepseek-ai/dsh-host-webserver`，`host: 127.0.0.1`、
+  `port: 0`）；`package.json` 增加 peer `@deepseek-ai/dsh-host-webserver
+  >=0.3.0-rc.1 <0.4.0` 与 devDependency `0.3.0-rc.3`，`package-lock.json` 用
+  Node 24.22.3 更新（只更新 lock，未 `npm ci`）。
+- **`/account login` 官方 OAuth 回调**：`callbackOrigin` 取
+  `app.svc('webServer').getOrigin()`（不再自行 `freeLoopbackPort`），调用
+  `startSignIn(client, origin, 'web')`；保持 authorizeUrl 显示与打开（`openExternal`
+  可注入测试），新增 SSH loopback 端口转发提示；失败 / 取消 / 过期 / 超时均有明确
+  notice；无 `webServer` 时明确提示不崩溃；不读不打印账号 token / `.credentials.yaml`。
+- **默认模型官方等价逻辑**：新增 `initializeAccountDefaultModel(app)`
+  （`src/commands/commands/account-default-model.ts`），登录成功后由
+  `/account login` 调用：若有任一非 `deepseek-account` 可配置 provider 的
+  `apiKeyEnv` 对应 `credentials.describe(ref).configured === true`（经
+  `settings.describe({ redactSecrets: true })` + `provider.settingsPath`）则保留
+  当前默认；否则保存 `llm.listModels('deepseek-account')` 第一个模型，已保存的
+  account 模型仍在列表中则保留模型与 `reasoningEffort`；空目录 / 抛错 / 服务缺失
+  不覆盖且不崩溃。
+- **`/models` 与 `/model` 动态目录**：`deepseek-account` 用 `llm.listModels` 动态
+  目录展示与校验；静态 provider 的 `configuredModels` 行为不变。
+- 文档：新增 [docs/ACCOUNT-LOGIN.md](./docs/ACCOUNT-LOGIN.md)，更新 README /
+  UPGRADE / docs/COMMANDS.md。smoke 以 fake `webServer` / `deepseekAccount` /
+  `settings` / `credentials` / `llm` / `agentDefaultModel` 覆盖 callbackOrigin、
+  无 webServer 降级、默认模型切换 / 保留 / 阻止 / 失败降级、动态目录展示与校验、
+  静态 provider 回归；**没有**自动化运行真实浏览器 OAuth 登录（真实登录需手工验证）。
+
 ### Added · `/sessions current` 仅当前项目会话
 
 `/sessions` 新增第四个筛选模式 `current`：只展示当前项目（`activeSessionCwd(app)`：活跃会话

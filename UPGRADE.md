@@ -20,7 +20,7 @@
 
 | 你的现状 | 读这一节 |
 |---|---|
-| nvim-tui v0.7.1（宿主 0.3.0-rc.3） | [v0.7.1 → 下一版（/sessions current；宿主不变）](#v071--下一版sessions-current宿主不变) |
+| nvim-tui v0.7.1（宿主 0.3.0-rc.3） | [v0.7.1 → 下一版（/sessions current + 官方账号登录；宿主不变）](#v071--下一版sessions-current--官方账号登录宿主不变) |
 | nvim-tui v0.7.0（宿主 0.3.0-rc.1） | [v0.7.0 → v0.7.1（dsh 0.3.0-rc.3 适配；宿主锚点前移）](#v070--v071dsh-030-rc3-适配宿主锚点前移) |
 | nvim-tui v0.6.11（宿主 0.2.2-rc.4） | [v0.6.11 → v0.7.0（dsh 0.3.0-rc.1 适配；宿主锚点前移）](#v0611--v070dsh-030-rc1-适配宿主锚点前移) |
 | nvim-tui v0.6.10（宿主 0.2.2-rc.4） | [v0.6.10 → v0.6.11（approval 多行 reason / unavailable 修复；宿主不变）](#v0610--v0611approval-多行-reason--unavailable-修复宿主不变) |
@@ -58,7 +58,7 @@
 
 ---
 
-## v0.7.1 → 下一版（/sessions current；宿主不变）
+## v0.7.1 → 下一版（/sessions current + 官方账号登录；宿主不变）
 
 > **结论先行**：宿主与 Node 都不变（`engines.dsh` / `engines.node` 不动）；这是无破坏的 TUI
 > 功能新增 —— `/sessions` 增加第四个筛选参数 `current`：只展示当前项目会话，并照常隐藏已归档
@@ -82,6 +82,43 @@
   未分组 live（`header.cwd`）、`historyHeaders`（`h.cwd`）、`historyById` 其他目录行
   （`h.cwd`）以及「未分组」子选择器都按同一 cwd 匹配；其他项目会话不会泄漏、同一会话不重复
   显示。
+
+### 官方账号浏览器登录与默认模型（本版新增）
+
+> **结论先行**：宿主与 Node 版本不变（`engines.dsh` / `engines.node` 不动）。TUI bundle
+> patch 现在挂载 `@deepseek-ai/dsh-host-webserver`（`nvim-tui-oauth-callback` 行，
+> `host: 127.0.0.1`、`port: 0`），让官方 `dsh-deepseek-account` 的 `/oauth/callback`
+> 路由有 loopback 回调服务器；`package.json` 增加 peer
+> `@deepseek-ai/dsh-host-webserver >=0.3.0-rc.1 <0.4.0` 与 devDependency `0.3.0-rc.3`。
+> 升级插件后重新加载 profile 即可生效（宿主 dsh ≥0.3.0-rc.1 已自带该包，无需额外安装）。
+
+- **需要做什么**：升级到包含本改动的插件版本并重启 dsh（让 bundle patch 的新行进入组合）。
+  若你的 profile 覆盖了 bundle patch 或手工维护了 `cordis.patch.yml`，确认其中没有与
+  `nvim-tui-oauth-callback` 冲突的 webserver 行；自定义 profile 若已经挂载自己的
+  `webServer`，`/account login` 会直接使用它返回的 `getOrigin()`。
+- **`/account login` 行为**：`callbackOrigin` 改为 `webServer.getOrigin()`（不再自行
+  预留端口）；继续显示 / 打开 `authorizeUrl`，新增 SSH loopback 端口转发提示；失败 / 取消 /
+  过期 / 超时都有明确 notice；无 `webServer` 时给出明确提示而不崩溃；不读取 / 输出 / 记录
+  账号 token，也不读写 `.credentials.yaml`。
+- **登录后的默认模型**：登录成功后按官方 `initializeDefaultModel` 等价逻辑初始化默认模型
+  （`src/commands/commands/account-default-model.ts`）：任一非 `deepseek-account` 可配置
+  provider 的 `apiKeyEnv` 已配置（`settings.describe({ redactSecrets: true })` +
+  `provider.settingsPath` + `credentials.describe(ref).configured`）则保留当前默认；否则
+  取 `llm.listModels('deepseek-account')` 第一个模型保存到 `agentDefaultModel`；已保存的
+  account 模型仍在列表中则保留模型与 `reasoningEffort`；空目录 / 抛错 / 凭据服务缺失不覆盖
+  且不崩溃。
+- **`/models` 与 `/model`**：对 `deepseek-account` 使用 `llm.listModels` 动态目录展示与
+  校验；静态 provider 的 `configuredModels` 行为不变。
+- **验证边界（如实说明）**：smoke 用 fake `webServer` / `deepseekAccount` / `settings` /
+  `credentials` / `llm` / `agentDefaultModel` 覆盖 callbackOrigin、无 webServer 降级、
+  登录成功默认模型切换、第三方 API Key 阻止切换、已保存 account 模型与 reasoningEffort
+  保留、动态目录展示 / 校验、空目录与抛错降级、静态 provider 回归；**没有**自动化运行
+  真实浏览器 OAuth 登录，也没有在真实宿主上做端到端账号登录（需手工 `/account login`
+  验证，SSH 场景需自行转发 loopback 端口，详见
+  [docs/ACCOUNT-LOGIN.md](./docs/ACCOUNT-LOGIN.md)）。
+- **锁文件**：只用 Node 24.22.3 跑 `npm install --package-lock-only` 更新
+  `package-lock.json`（新增 `dsh-host-webserver` 及其传递依赖压缩相关条目）；未使用
+  `npm ci`。
 
 ---
 

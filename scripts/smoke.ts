@@ -44,7 +44,10 @@ import { systemOpenArgv, systemRevealArgv } from '../lib/commands/commands/deliv
 import { deliverablePaths, emptyDeliverables, mergePresentedFiles, resolveDeliverablePath } from '../lib/kernel/deliverables.js'
 import { parseFeedbackArgs } from '../lib/commands/commands/feedback.js'
 import { parseSettingValue } from '../lib/commands/commands/settings.js'
-import { configuredModels, modelCatalogRows, providerSettingsNs } from '../lib/commands/commands/models.js'
+import { configuredModels, modelCatalogRows, providerCatalogModels, providerSettingsNs } from '../lib/commands/commands/models.js'
+import { pickModel } from '../lib/commands/commands/model.js'
+import { accountCommand } from '../lib/commands/commands/account.js'
+import { ACCOUNT_PROVIDER_ID, initializeAccountDefaultModel } from '../lib/commands/commands/account-default-model.js'
 import { appArgv, parseTuiArgs } from '../lib/kernel/cli.js'
 import { turnOutlineRows } from '../lib/transcript/commands/outline.js'
 import { installSessionController } from '../lib/sessions/session-controller.js'
@@ -3327,6 +3330,291 @@ description:
     assert.deepEqual(configuredModels(routeApp as never, 'new-ai', providerSettingsNs(routeApp as never, 'new-ai')),
       ['gpt-6.2-sol'], '/model <provider>/<model> catalog validation sees the nested model')
     log('models catalog: pi-ai nested providers + flat shapes ok')
+  }
+
+  // Official account browser login via the host webServer origin, official-
+  // equivalent default-model initialization, and the deepseek-account dynamic
+  // catalog (AC-001..AC-005, TC-001..TC-009). Real browser OAuth is NOT run.
+  {
+    const accountLoginFixture = (opts: {
+      webServer?: unknown
+      attemptPhases?: Array<{ phase: string; errorCode?: string }>
+      models?: Array<{ id: string }> | (() => Promise<Array<{ id: string }>>)
+      configurable?: Array<{ provider: string; displayName?: string; settingsNs: string; settingsPath?: readonly string[] }>
+      namespaces?: Array<{ ns: string; value: unknown }>
+      configuredRefs?: string[]
+      defaultModel?: { provider: string; model: string; reasoningEffort?: string }
+      includeCredentialServices?: boolean
+    }) => {
+      const notices: string[] = []
+      const opened: string[] = []
+      const signInCalls: Array<{ origin: string; source: string }> = []
+      let currentDefault = { ...(opts.defaultModel ?? { provider: 'deepseek-official', model: 'old-model' }) }
+      const saved: Array<Record<string, unknown>> = []
+      const phases = opts.attemptPhases ?? [{ phase: 'succeeded' }]
+      let phaseIndex = 0
+      let nowValue = 0
+      const configuredRefs = new Set(opts.configuredRefs ?? [])
+      const llm = {
+        listConfigurableProviders: () => opts.configurable ?? [
+          { provider: 'deepseek-account', displayName: 'DeepSeek Account', settingsNs: 'llm-deepseek-account', settingsPath: [] },
+          { provider: 'deepseek-official', displayName: 'DeepSeek API', settingsNs: 'llm-deepseek', settingsPath: [] },
+        ],
+        listProviders: () => [
+          { id: 'deepseek-account', name: 'DeepSeek Account' },
+          { id: 'deepseek-official', name: 'DeepSeek API' },
+        ],
+        listModels: async (provider: string) => {
+          if (provider !== ACCOUNT_PROVIDER_ID) return []
+          if (typeof opts.models === 'function') return opts.models()
+          return opts.models ?? [{ id: 'account-model-a' }, { id: 'account-model-b' }]
+        },
+        resolveModelInfo: async () => ({ inputModalities: ['text'] }),
+      }
+      const services: Record<string, unknown> = {
+        deepseekAccount: {
+          getState: async () => ({
+            status: 'credential-stored',
+            attempt: phases[Math.min(phaseIndex++, phases.length - 1)] ?? { phase: 'waiting-browser' },
+          }),
+          startSignIn: async (_client: unknown, origin: string, source: string) => {
+            signInCalls.push({ origin, source })
+            return { status: 'signed-out', attempt: { phase: 'waiting-browser', authorizeUrl: 'https://auth.example/login?state=abc' } }
+          },
+        },
+        llm,
+        ...(opts.webServer === undefined ? {} : { webServer: opts.webServer }),
+      }
+      if (opts.includeCredentialServices !== false) {
+        services['settings'] = { describe: () => opts.namespaces ?? [{ ns: 'llm-deepseek', value: { apiKeyEnv: 'DEEPSEEK_API_KEY' } }] }
+        services['credentials'] = { describe: async (ref: string) => ({ configured: configuredRefs.has(ref) }) }
+      }
+      const app = {
+        svc: (name: string) => services[name],
+        runtimeCtx: {
+          get: (name: string) => services[name],
+          agentDefaultModel: {
+            currentSelection: () => currentDefault,
+            saveSelection: async (next: unknown) => {
+              const selection = next as { provider: string; model: string; reasoningEffort?: string }
+              saved.push(selection as unknown as Record<string, unknown>)
+              currentDefault = selection
+            },
+          },
+        },
+        notice: (text: unknown) => { notices.push(String(text)) },
+        openPicker: async () => null,
+        luaCall: async () => undefined,
+      }
+      const deps = {
+        openExternal: (url: string) => { opened.push(url); return true },
+        now: () => nowValue,
+        sleep: async (ms: number) => { nowValue += ms },
+      }
+      return { app, notices, opened, signInCalls, saved, currentDefault: () => currentDefault, llm, deps }
+    }
+
+    // TC-001 / TC-002: callbackOrigin = webServer.getOrigin(); success switches
+    // the default to the first dynamic account model.
+    {
+      const f = accountLoginFixture({ webServer: { getOrigin: () => 'http://127.0.0.1:41234' } })
+      await accountCommand(f.app as never, 'login', f.deps)
+      assert.deepEqual(f.signInCalls, [{ origin: 'http://127.0.0.1:41234', source: 'web' }],
+        'TC-001: startSignIn receives webServer.getOrigin() and loginSource web')
+      assert.deepEqual(f.opened, ['https://auth.example/login?state=abc'],
+        'TC-002: authorizeUrl is opened with the system browser seam')
+      assert.ok(f.notices.some((n) => n.includes('https://auth.example/login?state=abc')),
+        'TC-002: authorizeUrl stays visible in a notice')
+      assert.ok(f.notices.some((n) => n.includes('SSH') && n.includes('127.0.0.1:41234')),
+        'TC-001: SSH loopback hint names the callback origin')
+      assert.ok(f.notices.some((n) => n.includes('登录成功')), 'TC-002: success notice')
+      assert.deepEqual(f.saved, [{ provider: 'deepseek-account', model: 'account-model-a' }],
+        'TC-002: login success saves the first deepseek-account model')
+      assert.ok(f.notices.some((n) => n.includes('默认模型已切换为 deepseek-account/account-model-a')),
+        'TC-002: default-model switch is reported')
+    }
+
+    // TC-006: missing webServer (or a getOrigin failure) degrades to a clear
+    // notice without calling startSignIn or crashing.
+    {
+      const f = accountLoginFixture({})
+      await accountCommand(f.app as never, 'login', f.deps)
+      assert.equal(f.signInCalls.length, 0, 'TC-006: no startSignIn without webServer')
+      assert.ok(f.notices.some((n) => n.includes('webServer') && n.includes('dsh-host-webserver')),
+        'TC-006: notice names the missing webServer service')
+      assert.ok(!f.notices.some((n) => n.includes('账号操作失败')), 'TC-006: missing webServer does not crash')
+      const broken = accountLoginFixture({ webServer: { getOrigin: () => { throw new Error('not bound') } } })
+      await accountCommand(broken.app as never, 'login', broken.deps)
+      assert.equal(broken.signInCalls.length, 0, 'TC-006: throwing getOrigin does not start sign-in')
+      assert.ok(broken.notices.some((n) => n.includes('not bound')), 'TC-006: getOrigin failure has a notice')
+    }
+
+    // TC-003: any configured third-party provider API key keeps the current
+    // default (top-level settingsPath [] and nested providers.<route>).
+    {
+      const f = accountLoginFixture({
+        webServer: { getOrigin: () => 'http://127.0.0.1:41235' },
+        configuredRefs: ['DEEPSEEK_API_KEY'],
+      })
+      await accountCommand(f.app as never, 'login', f.deps)
+      assert.deepEqual(f.saved, [], 'TC-003: configured third-party API key blocks the switch')
+      assert.ok(f.notices.some((n) => n.includes('保留当前默认模型')), 'TC-003: retention notice present')
+      const nested = accountLoginFixture({
+        webServer: { getOrigin: () => 'http://127.0.0.1:41236' },
+        configurable: [
+          { provider: 'new-ai', displayName: 'wudi360', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'new-ai'] },
+          { provider: 'deepseek-account', displayName: 'DeepSeek Account', settingsNs: 'llm-deepseek-account', settingsPath: [] },
+        ],
+        namespaces: [{ ns: 'llm-pi-ai', value: { providers: { 'new-ai': { apiKeyEnv: 'PI_API_KEY' } } } }],
+        configuredRefs: ['PI_API_KEY'],
+      })
+      await accountCommand(nested.app as never, 'login', nested.deps)
+      assert.deepEqual(nested.saved, [], 'TC-003: nested settingsPath provider apiKeyEnv blocks the switch')
+      assert.ok(nested.notices.some((n) => n.includes('保留当前默认模型')), 'TC-003: nested provider notice present')
+    }
+
+    // TC-005: a saved account model still listed keeps both model and
+    // reasoningEffort; a saved model that disappeared switches to the first.
+    {
+      const f = accountLoginFixture({
+        webServer: { getOrigin: () => 'http://127.0.0.1:41237' },
+        defaultModel: { provider: 'deepseek-account', model: 'account-model-b', reasoningEffort: 'high' },
+      })
+      await accountCommand(f.app as never, 'login', f.deps)
+      assert.deepEqual(f.saved, [], 'TC-005: listed saved account model is not rewritten')
+      assert.deepEqual(f.currentDefault(), { provider: 'deepseek-account', model: 'account-model-b', reasoningEffort: 'high' },
+        'TC-005: saved account model and reasoningEffort are kept')
+      assert.ok(f.notices.some((n) => n.includes('保留已保存的账号默认模型')), 'TC-005: retention notice present')
+      const stale = accountLoginFixture({
+        webServer: { getOrigin: () => 'http://127.0.0.1:41238' },
+        defaultModel: { provider: 'deepseek-account', model: 'retired-model', reasoningEffort: 'max' },
+      })
+      await accountCommand(stale.app as never, 'login', stale.deps)
+      assert.deepEqual(stale.saved, [{ provider: 'deepseek-account', model: 'account-model-a' }],
+        'TC-005: saved model absent from the listing switches to the first model')
+    }
+
+    // TC-007: failed / cancelled / expired / timeout produce clear notices and
+    // never touch the default model.
+    {
+      const cases: Array<{ phase: string; errorCode?: string }> = [
+        { phase: 'failed', errorCode: 'network' },
+        { phase: 'cancelled' },
+        { phase: 'expired' },
+      ]
+      for (const entry of cases) {
+        const f = accountLoginFixture({
+          webServer: { getOrigin: () => 'http://127.0.0.1:41239' },
+          attemptPhases: [entry],
+        })
+        await accountCommand(f.app as never, 'login', f.deps)
+        assert.deepEqual(f.saved, [], `TC-007: ${entry.phase} leaves the default model untouched`)
+        assert.ok(f.notices.some((n) => n.includes('登录未完成') && n.includes(entry.phase)
+          && (entry.errorCode === undefined || n.includes(entry.errorCode))),
+          `TC-007: ${entry.phase} notice is explicit (phase/errorCode)`)
+        assert.ok(!f.notices.some((n) => n.includes('登录成功')), `TC-007: ${entry.phase} is not a success`)
+      }
+      const f = accountLoginFixture({
+        webServer: { getOrigin: () => 'http://127.0.0.1:41240' },
+        attemptPhases: [{ phase: 'waiting-browser' }],
+      })
+      await accountCommand(f.app as never, 'login', { ...f.deps, loginTimeoutMs: 10 })
+      assert.deepEqual(f.saved, [], 'TC-007: timeout leaves the default model untouched')
+      assert.ok(f.notices.some((n) => n.includes('登录超时')), 'TC-007: timeout notice present')
+    }
+
+    // TC-008: empty or throwing llm.listModels, and missing settings/credentials
+    // services, never overwrite the default and never crash.
+    {
+      const empty = accountLoginFixture({
+        webServer: { getOrigin: () => 'http://127.0.0.1:41241' },
+        models: [],
+      })
+      await accountCommand(empty.app as never, 'login', empty.deps)
+      assert.deepEqual(empty.saved, [], 'TC-008: empty account catalog does not overwrite default')
+      assert.ok(empty.notices.some((n) => n.includes('暂无可用模型')), 'TC-008: empty catalog notice present')
+      assert.ok(!empty.notices.some((n) => n.includes('账号操作失败')), 'TC-008: empty catalog does not crash')
+      const failing = accountLoginFixture({
+        webServer: { getOrigin: () => 'http://127.0.0.1:41242' },
+        models: async () => { throw new Error('catalog offline') },
+      })
+      await accountCommand(failing.app as never, 'login', failing.deps)
+      assert.deepEqual(failing.saved, [], 'TC-008: throwing listModels does not overwrite default')
+      assert.ok(!failing.notices.some((n) => n.includes('账号操作失败')), 'TC-008: listModels failure is contained')
+      const noCreds = accountLoginFixture({
+        webServer: { getOrigin: () => 'http://127.0.0.1:41243' },
+        includeCredentialServices: false,
+      })
+      const result = await initializeAccountDefaultModel(noCreds.app as never)
+      assert.equal(result.status, 'credentials-unavailable', 'TC-008: missing settings/credentials fails closed')
+      assert.deepEqual(noCreds.saved, [], 'TC-008: missing credential services never overwrite defaults')
+    }
+
+    // TC-004 / TC-009: /models and /model use llm.listModels for
+    // deepseek-account only; static providers keep configuredModels behavior.
+    {
+      const notices: string[] = []
+      const saved: unknown[] = []
+      let pickedRows: Array<{ label: string; value: string }> = []
+      const llm = {
+        listProviders: () => [
+          { id: 'deepseek-account', name: 'DeepSeek Account' },
+          { id: 'deepseek-official', name: 'DeepSeek API' },
+        ],
+        listConfigurableProviders: () => [
+          { provider: 'deepseek-account', displayName: 'DeepSeek Account', settingsNs: 'llm-deepseek-account', settingsPath: [] },
+          { provider: 'deepseek-official', displayName: 'DeepSeek API', settingsNs: 'llm-deepseek', settingsPath: [] },
+        ],
+        listModels: async (provider: string) => provider === ACCOUNT_PROVIDER_ID
+          ? [{ id: 'account-model-a' }, { id: 'account-model-x' }]
+          : [{ id: 'wrong-static' }],
+        resolveModelInfo: async () => ({ inputModalities: ['text'] }),
+      }
+      const services: Record<string, unknown> = {
+        llm,
+        settings: { describe: () => [{ ns: 'llm-deepseek', value: { models: ['static-a', 'static-b'] } }] },
+      }
+      const app = {
+        svc: (name: string) => services[name],
+        runtimeCtx: {
+          get: (name: string) => services[name],
+          agentDefaultModel: {
+            currentSelection: () => ({ provider: 'deepseek-official', model: 'static-a' }),
+            saveSelection: async (next: unknown) => { saved.push(next) },
+          },
+        },
+        slices: {
+          agent: { currentSelection: () => ({ provider: 'deepseek-official', model: 'static-a' }) },
+          sessions: { activeId: null, live: new Map() },
+          ui: { updateStatusline: () => {} },
+        },
+        notice: (text: unknown) => { notices.push(String(text)) },
+        openPicker: async (_title: string, rows: Array<{ label: string; value: string }>) => { pickedRows = rows; return null },
+      }
+      assert.deepEqual(await providerCatalogModels(app as never, 'deepseek-account', 'llm-deepseek-account'),
+        ['account-model-a', 'account-model-x'], 'TC-004: deepseek-account catalog comes from llm.listModels')
+      assert.deepEqual(await providerCatalogModels(app as never, 'deepseek-official', 'llm-deepseek'),
+        ['static-a', 'static-b'], 'TC-009: static provider keeps configuredModels')
+      assert.deepEqual(configuredModels(app as never, 'deepseek-official', 'llm-deepseek'),
+        ['static-a', 'static-b'], 'TC-009: configuredModels behavior is unchanged')
+      const rows = await modelCatalogRows(app as never)
+      assert.ok(rows?.some((r) => r.value === `switch:${JSON.stringify({ provider: 'deepseek-account', model: 'account-model-a' })}`),
+        'TC-004: /models lists the dynamic deepseek-account model')
+      assert.ok(rows?.some((r) => r.value === `switch:${JSON.stringify({ provider: 'deepseek-official', model: 'static-a' })}`),
+        'TC-009: /models keeps static provider rows')
+      await pickModel(app as never, undefined)
+      assert.ok(pickedRows.some((r) => r.value === `switch:${JSON.stringify({ provider: 'deepseek-account', model: 'account-model-x' })}`),
+        'TC-004: /model picker offers dynamic deepseek-account models')
+      await pickModel(app as never, 'deepseek-account/not-listed')
+      assert.deepEqual(saved, [], 'TC-004: /model rejects a model outside the account dynamic catalog')
+      assert.ok(notices.some((n) => n.includes('未知模型')), 'TC-004: rejection notice present')
+      await pickModel(app as never, 'deepseek-official/wrong-static')
+      assert.deepEqual(saved, [], 'TC-009: /model still validates static providers from configuredModels')
+      await pickModel(app as never, 'deepseek-account/account-model-x')
+      assert.deepEqual(saved, [{ provider: 'deepseek-account', model: 'account-model-x' }],
+        'TC-004: /model accepts a model in the dynamic account catalog')
+    }
+    log('account login + default model + dynamic catalog: webServer origin / fallback / switch / provider-key / catalog ok')
   }
 
   // dsh 0.2.2 Agent.model migration: the TUI's ModelRef is a proxy over the

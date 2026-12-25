@@ -9,3 +9,13 @@
 - insert:
     - id: nvim-tui-runner
       name: 'dsh-nvim-tui'
+
+    # Loopback host webserver for the official DeepSeek account OAuth callback:
+    # /account login passes webServer.getOrigin() as startSignIn's
+    # callbackOrigin, and dsh-deepseek-account registers its /oauth/callback
+    # route on this listener. Port 0 = OS-assigned loopback port.
+    - id: nvim-tui-oauth-callback
+      name: '@deepseek-ai/dsh-host-webserver'
+      config:
+        host: '127.0.0.1'
+        port: 0

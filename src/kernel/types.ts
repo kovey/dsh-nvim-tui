@@ -246,8 +246,7 @@ export interface SessionFeedbackService {
   record(request: SessionFeedbackRecordRequest): Promise<SessionFeedbackRecordResult>
 }
 
-/** Account UI metadata (dsh-deepseek-account). Kept structural: the TUI only
- *  reads safe views and never touches credentials. */
+/** Account UI metadata (dsh-deepseek-account); safe views only — no credentials. */
 export interface AccountClientMetadata {
   version: string
   locale: string
@@ -287,8 +286,7 @@ export interface AccountService {
   signOut?: (client: AccountClientMetadata) => Promise<AccountViewLike>
 }
 
-/** One durable Schedule record (dsh-schedule). Structural subset the TUI
- *  renders; host-only fields stay untyped. */
+/** One durable Schedule record (dsh-schedule); host-only fields stay untyped. */
 export interface ScheduleRecordLike {
   id: string
   kind: 'after' | 'at' | 'every' | 'daily' | 'weekly' | 'cron'
@@ -473,8 +471,7 @@ export interface CompactionService {
   ) => Promise<{ shadowedSeqs: unknown[]; shadowedTokenCount: number } | null>
 }
 
-/** dsh-working-directory service (0.2.1+): per-Session working directory.
- *  `get` reads the committed dir without filesystem I/O; `set` changes it. */
+/** dsh-working-directory (0.2.1+): `get` reads committed dir, `set` changes it. */
 export interface WorkingDirectoryService {
   get: (session: unknown) => string
   ensure?: (agent: unknown, signal?: AbortSignal) => Promise<string>
@@ -781,7 +778,7 @@ export interface LlmService {
     reasoning?: { efforts?: ReadonlyArray<{ id?: string }> }
   } | undefined>
   listProviders: () => Array<{ id?: string; name?: string; provider?: string }>
-  listConfigurableProviders?: () => Array<{ provider?: string; displayName?: string; settingsNs?: string }>
+  listConfigurableProviders?: () => Array<{ provider?: string; displayName?: string; settingsNs?: string; settingsPath?: readonly string[] }>
   /** 0.1.5: full model catalog for one provider (vision-candidate fallback). */
   listModels?: (provider: string) => Promise<Array<{ id?: string; inputModalities?: string[] }>>
 }
