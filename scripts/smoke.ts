@@ -11,6 +11,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
+import { execFileSync } from 'node:child_process'
 import { spawnNvim, connectNvim } from '../lib/kernel/bridge.js'
 import { FeedRenderer } from '../lib/feed/feed.js'
 import { WHALE_RENDER_ROWS, whaleFrames, WHALE_EMOJI_FRAMES, layoutWhaleRows, WHALE_ROWS } from '../lib/feed/whale.js'
@@ -47,6 +48,9 @@ import { parseSettingValue } from '../lib/commands/commands/settings.js'
 import { configuredModels, modelCatalogRows, providerCatalogModels, providerSettingsNs } from '../lib/commands/commands/models.js'
 import { pickModel } from '../lib/commands/commands/model.js'
 import { accountCommand } from '../lib/commands/commands/account.js'
+import { parseSubagentModelCommand } from '../lib/subagents/model-switch.js'
+import { runImportDeepseekSmoke } from './smoke-import.ts'
+import { runMcpExtrasSmoke } from './smoke-mcp.ts'
 import { ACCOUNT_PROVIDER_ID, initializeAccountDefaultModel } from '../lib/commands/commands/account-default-model.js'
 import { appArgv, parseTuiArgs } from '../lib/kernel/cli.js'
 import { turnOutlineRows } from '../lib/transcript/commands/outline.js'
@@ -57,7 +61,7 @@ import { clipboardCommands } from '../lib/kernel/clipboard.js'
 import { collectTurnStats } from '../lib/transcript/commands/stats.js'
 import { approvalPickerItems, approvalPickerTitle, pickApproval } from '../lib/ext-api/index.js'
 import { teamCommand } from '../lib/commands/commands/team.js'
-import { worktreeCommand, worktreeDiffArgv, worktreeDiffLines } from '../lib/commands/commands/worktree.js'
+import { worktreeCommand, worktreeDiffArgv, worktreeDiffLines, parseWorktreeCreateArgs } from '../lib/commands/commands/worktree.js'
 import { mcpCommand } from '../lib/commands/commands/mcp.js'
 import { filesCommand, searchWorkspaceFiles } from '../lib/commands/commands/files.js'
 import { listSubagentChildren } from '../lib/sessions/subagent-list.js'
@@ -65,13 +69,15 @@ import { installSessions } from '../lib/sessions/index.js'
 import { childRows, singleLineLabel, subagentsCommand } from '../lib/subagents/commands/subagents.js'
 import { installSubagents } from '../lib/subagents/index.js'
 import { wireHostEvents } from '../lib/kernel/host-events.js'
-import { registerHostEventHandlers, registerNotifications } from '../lib/commands/core.js'
+import { atQuery, registerHostEventHandlers, registerNotifications } from '../lib/commands/core.js'
 import { questionTimeoutPayload } from '../lib/kernel/question-timeout.js'
 import { installQuestionsQueue } from '../lib/commands/questions-timeout.js'
 import { dispatchNvimNotification } from '../lib/kernel/rpc.js'
 import { disposeLiveSession, modelRefFor } from '../lib/sessions/services.js'
 import { serializeSessionLog } from '../lib/kernel/session-log.js'
-import { installChangesCommand } from '../lib/commands/commands/changes.js'
+import { installChangesCommand, changesCommand } from '../lib/commands/commands/changes.js'
+import { parseChangesAction, changesActionPlan, changesGitArgv } from '../lib/commands/commands/changes-actions.js'
+import { pluginEntriesToCandidates, pluginCandidates, formatPluginMention, escapePluginLabel } from '../lib/commands/plugin-refs.js'
 import { installDiffCommand } from '../lib/commands/commands/diff.js'
 import { officialRows, runOfficialCommand } from '../lib/commands/commands/official-commands.js'
 import { failureMark, quotaAdvice } from '../lib/feed/feed.js'
@@ -4190,17 +4196,19 @@ description:
     })
     const parentA = { id: 'parent-A', handle: { agent: {} }, feed: feedOf('A') }
     const parentB = { id: 'parent-B', handle: { agent: {} }, feed: feedOf('B') }
+    const parentModel = { id: 'parent-model', handle: { agent: { session: { id: 'parent-model' } } }, feed: feedOf('M') }
     const handlers = new Map<string, (...args: unknown[]) => unknown>()
+    let subagentService: unknown
     const fake = {
       slices: {
         agent: {},
         sessions: {
           activeId: 'parent-A',
-          live: new Map([['parent-A', parentA], ['parent-B', parentB]]),
+          live: new Map([['parent-A', parentA], ['parent-B', parentB], ['parent-model', parentModel]]),
           runningSubagents: new Map(),
           childParent: new Map(),
         },
-        ui: { ensureSpinner: () => {}, updateStatusline: () => {}, feedForSubagent: () => undefined },
+        ui: { ensureSpinner: () => {}, updateStatusline: () => {}, feedForSubagent: () => undefined, pendingEchoes: new Map() },
         runtime: { disposed: false, hostDisposers: [] as Array<() => void>, nvim: null },
       },
       liveSessions: {
@@ -4209,7 +4217,7 @@ description:
       },
       runtimeCtx: { on: (name: string, fn: (...args: unknown[]) => unknown) => { handlers.set(name, fn); return () => {} } },
       registerCommands: (specs: unknown[]) => specs,
-      svc: () => undefined,
+      svc: (name: string): unknown => name === 'subagents' ? subagentService : undefined,
       notice: () => {},
       luaCall: async (_code: string, _args?: unknown[]): Promise<unknown> => null,
       guard: (_label: string, fn: () => unknown) => () => fn(),
@@ -4234,6 +4242,7 @@ description:
       subagentChat: { childId: string; parentId: string; label: string; feed: { dispose: () => void } } | null
       openSubagentView: (childId: string, label: string) => Promise<void>
       openSubagentChat: (childId: string, label: string) => Promise<void>
+      sendToSubagent: (text: string) => void
     }
     const oldChatFeed = { dispose: () => { ops.push('chat-feed.dispose') } }
     agent.subagentChat = { childId: 'c-old', parentId: 'parent-A', label: 'old', feed: oldChatFeed }
@@ -4299,6 +4308,103 @@ description:
     agent.subagentView = null
     agent.subagentChat = null
     log(`subagent close handshake: ${ops.join(' → ')}`)
+
+    // AC-003 (TC-004 / TC-008): `/model <provider/model>` in the subagent chat
+    // is a control action routed to selectModelByUser — never a prompt — while
+    // ordinary messages keep the child/parent routing and optimistic echo.
+    const modelRequests: unknown[] = []
+    const promptRequests: Array<Record<string, unknown>> = []
+    const chatNotices: string[] = []
+    const chatErrors: string[] = []
+    const pushedUsers: string[] = []
+    let modelAnswer: unknown = { selected: { provider: 'deepseek-official', model: 'deepseek-v4', reasoningEffort: 'high' } }
+    let modelError: Error | undefined
+    subagentService = {
+      prompt: async (request: Record<string, unknown>) => { promptRequests.push(request); return { messageId: 'm-1' } },
+      selectModelByUser: async (request: unknown, signal: AbortSignal) => {
+        assert.ok(signal instanceof AbortSignal, '/model passes an AbortSignal to selectModelByUser')
+        modelRequests.push(request)
+        if (modelError !== undefined) throw modelError
+        return modelAnswer
+      },
+    }
+    const chatFeed = {
+      pushUser: (text: string) => { pushedUsers.push(text) },
+      appendNotice: (text: unknown) => { chatNotices.push(String(text)) },
+      pushError: (text: unknown) => { chatErrors.push(String(text)) },
+    }
+    ;(fake.slices.agent as Record<string, unknown>)['queueSubagentPrompt'] = async (
+      _parentAgent: unknown, childId: string, text: string,
+    ) => {
+      await (subagentService as { prompt: (r: unknown) => Promise<unknown> }).prompt({
+        parentSessionId: 'parent-model', childSessionId: childId, mode: 'continuable', delivery: 'queue',
+        content: [{ type: 'text', text }],
+      })
+    }
+    agent.subagentChat = { childId: 'child-model', parentId: 'parent-model', label: 'scout', feed: chatFeed as never }
+    const settleAsync = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+    agent.sendToSubagent('/model deepseek-official/deepseek-v4 high')
+    await settleAsync()
+    assert.deepEqual(modelRequests, [{
+      childSessionId: 'child-model', provider: 'deepseek-official', model: 'deepseek-v4', reasoningEffort: 'high',
+    }], '/model calls selectModelByUser with the child session id + provider/model/effort')
+    assert.equal(promptRequests.length, 0, '/model is never sent to the subagent prompt queue')
+    assert.equal(pushedUsers.length, 0, '/model leaves no optimistic user echo')
+    assert.ok(chatNotices.some((n) => n.includes('已切换子代理模型') && n.includes('deepseek-official/deepseek-v4') && n.includes('◎high')),
+      'successful model switch is shown in the chat feed')
+    assert.equal(agent.subagentChat?.childId, 'child-model', 'child routing id is preserved')
+    assert.equal(agent.subagentChat?.parentId, 'parent-model', 'parent routing id is preserved')
+
+    modelError = new Error('model not in catalog')
+    agent.sendToSubagent('/model deepseek-official/unknown')
+    await settleAsync()
+    assert.ok(chatErrors.some((e) => e.includes('子代理模型切换失败') && e.includes('model not in catalog')),
+      'a rejected model switch shows the error instead of succeeding')
+    modelError = undefined
+    const invalidCalls = modelRequests.length
+    agent.sendToSubagent('/model no-slash')
+    await settleAsync()
+    assert.equal(modelRequests.length, invalidCalls, 'malformed /model never calls the host')
+    assert.ok(chatErrors.some((e) => e.includes('用法: /model <provider/model>')), 'malformed /model reports usage')
+    assert.deepEqual(parseSubagentModelCommand('/model a/b'), { kind: 'model', provider: 'a', model: 'b' },
+      'parseSubagentModelCommand parses provider/model')
+    assert.equal(parseSubagentModelCommand('/modelx a/b'), undefined, 'a non-/model line is an ordinary message')
+    assert.equal(parseSubagentModelCommand('hello')?.kind, undefined, 'ordinary text is not intercepted')
+    assert.equal(parseSubagentModelCommand('/model a/b/c')?.kind, 'invalid', 'extra slash is rejected')
+    assert.equal(parseSubagentModelCommand('/model')?.kind, 'invalid', 'bare /model reports usage')
+
+    agent.sendToSubagent('hello child')
+    await settleAsync()
+    assert.equal(promptRequests.length, 1, 'ordinary chat text still goes to the subagent prompt queue')
+    assert.deepEqual(promptRequests[0]?.['content'], [{ type: 'text', text: 'hello child' }], 'ordinary message text is unchanged')
+    assert.equal(promptRequests[0]?.['childSessionId'], 'child-model', 'ordinary message keeps the child session id')
+    assert.equal(promptRequests[0]?.['parentSessionId'], 'parent-model', 'ordinary message keeps the parent session id')
+    assert.deepEqual(pushedUsers, ['hello child'], 'ordinary message keeps the optimistic user echo')
+
+    // Legacy rc.1 fallback: hosts without selectModelByUser use host-side
+    // selectModel(childId, selection, {kind:'user'}, signal).
+    const legacyCalls: unknown[] = []
+    subagentService = {
+      prompt: async () => { throw new Error('legacy path must not prompt') },
+      selectModel: async (childId: unknown, selection: unknown, authority: unknown, signal: AbortSignal) => {
+        assert.ok(signal instanceof AbortSignal, 'legacy selectModel receives an AbortSignal')
+        legacyCalls.push({ childId, selection, authority })
+        return selection as Record<string, unknown>
+      },
+    }
+    agent.sendToSubagent('/model legacy/model-z')
+    await settleAsync()
+    assert.deepEqual(legacyCalls, [{
+      childId: 'child-model', selection: { provider: 'legacy', model: 'model-z' }, authority: { kind: 'user' },
+    }], 'legacy hosts fall back to selectModel with user authority')
+    assert.ok(chatNotices.some((n) => n.includes('legacy/model-z')), 'legacy switch result is shown')
+    subagentService = { prompt: async () => { throw new Error('missing-method path must not prompt') } }
+    const errorsBefore = chatErrors.length
+    agent.sendToSubagent('/model any/model')
+    await settleAsync()
+    assert.ok(chatErrors.length > errorsBefore && chatErrors.at(-1)?.includes('selectModelByUser'),
+      'missing selectModelByUser/selectModel is reported as unavailable')
+    log('subagent /model: selectModelByUser / legacy selectModel / errors / ordinary message ok')
   }
 
   // rc.2 worktree surface: new/list/restore/diff through `worktrees` and the
@@ -4310,12 +4416,19 @@ description:
     const floats: unknown[][] = []
     const created: unknown[] = []
     const restored: unknown[] = []
+    const entered: unknown[] = []
+    let exits = 0
     const wt = {
       path: '/tmp/wt-feature', branch: 'wt-feature', baseCommit: 'abcdef123456', repositoryRoot: '/tmp/repo',
     }
     const worktrees = {
       create: async (_agent: unknown, request: unknown) => { created.push(request); return wt },
       restore: async (_agent: unknown, request: unknown) => { restored.push(request); return { path: wt.path, branchRecreated: true } },
+      enter: async (_agent: unknown, request: unknown) => {
+        entered.push(request)
+        return { path: '/tmp/wt-other', branch: 'feature', repositoryRoot: '/tmp/repo' }
+      },
+      exit: async () => { exits++; return { ...wt, branch: 'main' } },
     }
     const projections = { snapshot: () => ({ values: { worktree: [{ worktree: wt, owned: true }] } }) }
     let picks = 0
@@ -4329,6 +4442,36 @@ description:
     await worktreeCommand(fakeWt as never, 'new feature main')
     assert.deepEqual(created, [{ name: 'feature', from: 'main' }], 'worktree new passes name/from')
     assert.ok(notices.some((n) => n.includes('已创建并进入 worktree')), 'worktree creation is visible')
+
+    // rc.1 incremental surface: new --fetch, enter, exit (AC-001, TC-001).
+    await worktreeCommand(fakeWt as never, 'new feature origin/main --fetch')
+    assert.deepEqual(created.at(-1), { name: 'feature', from: 'origin/main', fetch: true },
+      'worktree new --fetch passes fetch:true with the remote branch as from')
+    const beforeBadFetch = created.length
+    await worktreeCommand(fakeWt as never, 'new feature --fetch')
+    assert.equal(created.length, beforeBadFetch, 'new --fetch without from is rejected before calling the host')
+    assert.ok(notices.some((n) => n.includes('--fetch 需要指定起点')), 'missing --fetch base is reported')
+    assert.equal(parseWorktreeCreateArgs(['--fetch']).ok, false, 'parser rejects --fetch without from')
+    assert.deepEqual(parseWorktreeCreateArgs(['feature', '--fetch', 'origin/main']),
+      { ok: true, name: 'feature', from: 'origin/main', fetch: true }, 'parser accepts --fetch in any position')
+    await worktreeCommand(fakeWt as never, 'enter feature')
+    assert.deepEqual(entered, [{ name: 'feature' }], 'worktree enter passes the checkout name to the host')
+    assert.ok(notices.some((n) => n.includes('已进入 worktree')), 'worktree enter is visible')
+    await worktreeCommand(fakeWt as never, 'exit')
+    assert.equal(exits, 1, 'worktree exit calls the host')
+    assert.ok(notices.some((n) => n.includes('已退出 worktree')), 'worktree exit is visible')
+    await worktreeCommand(fakeWt as never, 'enter')
+    assert.ok(notices.some((n) => n.includes('用法: /worktree enter')), 'enter without a name reports usage')
+    const oldHostNotices: string[] = []
+    const oldHost = {
+      slices: { sessions: { activeId: 's', live: new Map([['s', { handle: { agent: {} } }]]) } },
+      svc: (name: string) => name === 'worktrees' ? { create: worktrees.create, restore: worktrees.restore } : undefined,
+      notice: (x: unknown) => oldHostNotices.push(String(x)),
+    }
+    await worktreeCommand(oldHost as never, 'enter feature')
+    await worktreeCommand(oldHost as never, 'exit')
+    assert.ok(oldHostNotices.some((n) => n.includes('不支持 worktree enter')), 'host without enter is reported')
+    assert.ok(oldHostNotices.some((n) => n.includes('不支持 worktree exit')), 'host without exit is reported')
 
     await worktreeCommand(fakeWt as never, 'list')
     const listLines = (floats.at(-1)?.[1] ?? []) as string[]
@@ -4356,6 +4499,158 @@ description:
       notice: (x: unknown) => noWt.push(String(x)),
     } as never, 'list')
     assert.ok(noWt.some((n) => n.includes('未装配 worktrees')), 'missing worktrees is reported')
+  }
+
+  // /changes local git actions (stage/unstage/commit/discard) on the active
+  // session's cwd — real temp repository (AC-001, TC-002/TC-008/TC-009) —
+  // plus @ plugin reference completion (AC-005, TC-007/TC-011).
+  {
+    const git = (cwd: string, args: string[]): string =>
+      execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).replace(/\s+$/, '')
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-changes-git-'))
+    const nonGit = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-changes-nogit-'))
+    try {
+      git(repo, ['init', '-q'])
+      git(repo, ['config', 'user.email', 'smoke@example.invalid'])
+      git(repo, ['config', 'user.name', 'Smoke Test'])
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'one\n')
+      const notices: string[] = []
+      let pickerAnswer: string | null = 'cancel'
+      let pickerCalls = 0
+      const rec = {
+        id: 's', feed: {}, workspaceChangesEvent: null,
+        handle: { agent: { session: { header: { cwd: repo } } } },
+      }
+      const fakeChanges = {
+        slices: {
+          sessions: { activeId: 's', live: new Map([['s', rec]]) },
+          ui: { changeLedger: new WeakMap() },
+        },
+        svc: (name: string) => name === 'workingDirectory' ? { get: () => repo } : undefined,
+        notice: (x: unknown) => notices.push(String(x)),
+        openPicker: async () => { pickerCalls++; return pickerAnswer },
+        luaCall: async () => {},
+      }
+      const argvPlan = changesActionPlan(repo, 'discard', 'a.txt b c.txt')
+      assert.equal('argv' in argvPlan && JSON.stringify(argvPlan.argv),
+        JSON.stringify(changesGitArgv(repo, ['checkout', 'HEAD', '--', 'a.txt', 'b', 'c.txt'])),
+        '/changes discard builds git -C <cwd> checkout HEAD -- <paths>')
+      assert.deepEqual(parseChangesAction('stage a.txt b'), { verb: 'stage', rest: 'a.txt b' })
+      assert.equal(parseChangesAction('a.txt'), undefined, 'a plain path stays the legacy view')
+      assert.ok('error' in changesActionPlan(repo, 'commit', ''), 'commit without a message is rejected')
+
+      await changesCommand(fakeChanges as never, 'stage a.txt')
+      assert.ok(notices.some((n) => n.includes('已暂存')), 'stage reports success')
+      assert.equal(git(repo, ['status', '--porcelain']), 'A  a.txt', 'stage puts the file in the index')
+      await changesCommand(fakeChanges as never, 'commit smoke commit')
+      assert.ok(notices.some((n) => n.includes('已提交')), 'commit reports success')
+      assert.equal(git(repo, ['log', '-1', '--pretty=%s']), 'smoke commit', 'commit creates the commit')
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'two\n')
+      await changesCommand(fakeChanges as never, 'stage a.txt')
+      assert.equal(git(repo, ['status', '--porcelain']), 'M  a.txt', 'modified file is staged')
+      await changesCommand(fakeChanges as never, 'unstage a.txt')
+      assert.ok(notices.some((n) => n.includes('已取消暂存')), 'unstage reports success')
+      assert.equal(git(repo, ['status', '--porcelain']), ' M a.txt', 'unstage removes it from the index')
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'three\n')
+      pickerAnswer = 'cancel'
+      const callsBefore = pickerCalls
+      await changesCommand(fakeChanges as never, 'discard a.txt')
+      assert.ok(pickerCalls > callsBefore, 'discard opens a confirmation picker')
+      assert.equal(fs.readFileSync(path.join(repo, 'a.txt'), 'utf8'), 'three\n', 'cancelled discard leaves the file untouched')
+      assert.ok(notices.some((n) => n.includes('已取消丢弃')), 'cancelled discard is reported')
+      pickerAnswer = 'discard'
+      await changesCommand(fakeChanges as never, 'discard a.txt')
+      assert.ok(notices.some((n) => n.includes('已丢弃改动')), 'confirmed discard is reported')
+      assert.equal(fs.readFileSync(path.join(repo, 'a.txt'), 'utf8'), 'one\n', 'confirmed discard restores HEAD content')
+      await changesCommand(fakeChanges as never, 'stage missing.txt')
+      assert.ok(notices.some((n) => n.includes('git stage 失败')), 'git failure is surfaced as a notice')
+      await changesCommand(fakeChanges as never, 'commit')
+      assert.ok(notices.some((n) => n.includes('用法: /changes commit')), 'commit without message reports usage')
+      await changesCommand(fakeChanges as never, '')
+      assert.ok(notices.some((n) => n.includes('本会话还没有文件改动')), 'no-subcommand view behavior is preserved')
+
+      const noGitNotices: string[] = []
+      const noGitApp = {
+        slices: { sessions: { activeId: 's', live: new Map([['s', rec]]) }, ui: { changeLedger: new WeakMap() } },
+        svc: (name: string) => name === 'workingDirectory' ? { get: () => nonGit } : undefined,
+        notice: (x: unknown) => noGitNotices.push(String(x)),
+        openPicker: async () => { throw new Error('non-git must not ask for confirmation') },
+        luaCall: async () => {},
+      }
+      await changesCommand(noGitApp as never, 'stage a.txt')
+      assert.ok(noGitNotices.some((n) => n.includes('不是 git 仓库')), 'non-git cwd is reported clearly')
+      const noSessionNotices: string[] = []
+      await changesCommand({
+        slices: { sessions: { activeId: null, live: new Map() }, ui: { changeLedger: new WeakMap() } },
+        svc: () => undefined,
+        notice: (x: unknown) => noSessionNotices.push(String(x)),
+      } as never, 'stage a.txt')
+      assert.ok(noSessionNotices.some((n) => n.includes('无活跃会话')), 'no active session is reported clearly')
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true })
+      fs.rmSync(nonGit, { recursive: true, force: true })
+    }
+  }
+
+  // @ plugin reference completion: installed plugin inventory entries become
+  // canonical dsh-plugin mentions AFTER file/@session candidates (AC-005,
+  // TC-007/TC-011).
+  {
+    const entries = [
+      { entryId: 'dsh-tui', moduleName: 'dsh-nvim-tui', enabled: true, fiberPhase: 'active' },
+      { entryId: 'dup-entry', moduleName: 'dsh-nvim-tui', enabled: false, fiberPhase: 'active' },
+      { entryId: 'beta', moduleName: '@acme/dsh-beta', enabled: true, fiberPhase: 'active' },
+      { entryId: 'local', moduleName: './local-plugin.js', enabled: true, fiberPhase: 'active' },
+    ]
+    const all = pluginEntriesToCandidates(entries, '')
+    assert.deepEqual(all.map((c) => c.mention), [
+      '@[dsh-tui](dsh-plugin:dsh-nvim-tui)',
+      '@[beta](dsh-plugin:@acme/dsh-beta)',
+    ], 'plugin entries are deduped by package and non-package moduleNames are skipped')
+    assert.ok(all[0]?.path.includes('dsh-nvim-tui'), 'candidate display shows the package')
+    assert.equal(pluginEntriesToCandidates(entries, 'beta').length, 1, 'query filters plugin candidates')
+    assert.equal(pluginEntriesToCandidates(entries, 'nvim')[0]?.mention,
+      '@[dsh-tui](dsh-plugin:dsh-nvim-tui)', 'query matches the package name')
+    assert.equal(pluginEntriesToCandidates(entries, 'zzz').length, 0, 'unmatched query yields none')
+    assert.equal(escapePluginLabel('a[b]c\\d'), 'a\\[b\\]c\\\\d', 'label escapes brackets and backslash')
+    const escaped = formatPluginMention('pkg-name', 'a[b]c\\d')
+    assert.equal(escaped, '@[a\\[b\\]c\\\\d](dsh-plugin:pkg-name)', 'canonical mention escapes the label')
+    const mentionMatch = /@\[((?:\\.|[^\\\]])*)\]\((dsh-plugin:[^\s)]+)\)/u.exec(escaped)
+    assert.equal(mentionMatch?.[2], 'dsh-plugin:pkg-name', 'host mention grammar reads the package')
+    assert.equal(mentionMatch?.[1]?.replace(/\\(.)/gu, '$1'), 'a[b]c\\d', 'host grammar unescapes the label')
+    assert.equal((await pluginCandidates({
+      svc: () => ({ list: async () => ({ entries }) }),
+    } as never, '')).length, 2, 'pluginInventory snapshot entries become candidates')
+    assert.equal((await pluginCandidates({
+      svc: () => ({ list: async () => { throw new Error('boom') } }),
+    } as never, '')).length, 0, 'throwing inventory does not break @ completion')
+
+    const menu: Array<{ path: string; mention: string }> = []
+    const sessionRef = {
+      listCandidates: async () => [{ sessionId: 'sid-1', label: 'Fix [bug]', cwd: '/repo', createdAt: 1 }],
+    }
+    const fileRef = { list: async () => [{ path: 'src/app.ts' }] }
+    const atApp = (inventory: unknown) => ({
+      slices: { sessions: { activeId: 's', live: new Map([['s', { handle: { agent: { session: { header: { cwd: process.cwd() } } } } }]]) } },
+      svc: (name: string) => name === 'fileReferences' ? fileRef
+        : name === 'sessionReferenceResolver' ? sessionRef
+          : name === 'pluginInventory' ? inventory : undefined,
+      luaCall: async (_code: string, args?: unknown[]) => {
+        menu.length = 0
+        menu.push(...((args?.[0] ?? []) as Array<{ path: string; mention: string }>))
+      },
+      exitDiag: () => {},
+      notice: () => {},
+    })
+    await atQuery(atApp({ list: async () => ({ entries }) }) as never, '')
+    assert.equal(menu[0]?.mention, '@src/app.ts', 'file candidate stays first')
+    assert.ok(menu[1]?.mention.startsWith('@[Fix \\[bug\\]](dsh-session:'), '@session candidate stays second')
+    assert.equal(menu[2]?.mention, '@[dsh-tui](dsh-plugin:dsh-nvim-tui)', 'plugin candidate comes after files and @session')
+    assert.equal(menu.length, 4, 'file + session + two deduped plugin candidates')
+    await atQuery(atApp(undefined) as never, '')
+    assert.equal(menu.length, 2, 'no pluginInventory leaves file/@session candidates unchanged')
+    await atQuery(atApp({ list: async () => { throw new Error('inventory down') } }) as never, '')
+    assert.equal(menu.length, 2, 'throwing pluginInventory leaves file/@session candidates unchanged')
   }
 
   // rc.2 MCP manager: status/restart/probe through the optional manager; a host
@@ -4445,6 +4740,9 @@ description:
     assert.ok(notices.some((n) => n.includes('srv: 1 个工具')), 'rc1 /mcp lists MCP tools from getAll')
     log('rc1 host shape: /mcp probe via probeFromClient, tools via getAll ok')
   }
+
+  await runMcpExtrasSmoke()
+  await runImportDeepseekSmoke()
 
   // /sessions title cache across the projection API generations: rc1 serves
   // the decoded title from `getProjectionsFromCache(header, ['title'],
@@ -4551,7 +4849,7 @@ description:
     assert.equal(offPathCalls, 0, 'bare /files search never touches the session cwd, the picker or nvim')
   }
 
-  // Built-in command table: 83 commands, and docs/COMMANDS.md + README agree
+  // Built-in command table: 84 commands, and docs/COMMANDS.md + README agree
   // (AC-007, TC-011). Reads the source tree, so this is a repo-only test.
   {
     const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
@@ -4562,9 +4860,9 @@ description:
       .flatMap((f) => [...fs.readFileSync(f, 'utf8').matchAll(/name: '(\/[^']*)'/g)].map((m) => String(m[1])))
     const documented = [...fs.readFileSync(path.join(process.cwd(), 'docs/COMMANDS.md'), 'utf8')
       .matchAll(/^\| `(\/[^` ]*)/gm)].map((m) => String(m[1]))
-    assert.equal(registered.length, 83, 'built-in command count is 83')
+    assert.equal(registered.length, 84, 'built-in command count is 84')
     assert.deepEqual([...registered].sort(), [...documented].sort(), 'docs/COMMANDS.md lists every built-in command')
-    assert.ok(fs.readFileSync(path.join(process.cwd(), 'README.md'), 'utf8').includes('83 个内置命令'), 'README states the 83-command count')
+    assert.ok(fs.readFileSync(path.join(process.cwd(), 'README.md'), 'utf8').includes('84 个内置命令'), 'README states the 84-command count')
   }
 
   // 0.2.2 TUI features: quote compaction, copy payloads, step folding, stats.

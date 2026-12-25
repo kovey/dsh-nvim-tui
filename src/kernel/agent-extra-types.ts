@@ -52,17 +52,33 @@ export interface WorktreeCreation {
   owned: boolean
 }
 
+export interface WorktreeEnterRequest {
+  name: string
+}
+
+export interface EnteredWorktree {
+  path: string
+  branch?: string
+  repositoryRoot: string
+}
+
 export interface WorktreeService {
-  create(agent: unknown, request?: { name?: string; from?: string }, signal?: AbortSignal): Promise<CreatedWorktree>
+  create(agent: unknown, request?: { name?: string; from?: string; fetch?: boolean }, signal?: AbortSignal): Promise<CreatedWorktree>
   restore(agent: unknown, request: {
     path: string; branch: string; baseCommit: string; repositoryRoot: string
   }, signal?: AbortSignal): Promise<{ path: string; branchRecreated: boolean }>
+  enter?(agent: unknown, request: WorktreeEnterRequest, signal?: AbortSignal): Promise<EnteredWorktree>
+  exit?(agent: unknown, signal?: AbortSignal): Promise<CreatedWorktree | EnteredWorktree>
 }
+
+import type { McpOAuthAttemptViewLike } from './host-extra-types.js'
 
 export interface McpManagedServerView {
   name: string
   configured?: boolean
   status?: { state?: string; reason?: string; lastError?: string; [key: string]: unknown } | undefined
+  /** Latest explicit authorization attempt for an OAuth entry (rc.3). */
+  authorization?: McpOAuthAttemptViewLike | undefined
 }
 
 export interface McpManagerService {
@@ -72,4 +88,9 @@ export interface McpManagerService {
   probeFromClient?: (name: string, signal: AbortSignal) => Promise<unknown>
   /** Pre-0.3.0 probe seam (removed from the rc1 remote surface). */
   probe?(name: string, options?: { signal?: AbortSignal }): Promise<unknown>
+  /** rc.3 explicit OAuth authorization (`/mcp login`). */
+  startAuthorization?: (name: string) => Promise<McpOAuthAttemptViewLike>
+  cancelAuthorization?: (name: string, id: string) => Promise<void>
+  /** rc.3 sign-out (`/mcp logout`): drains work then deletes the local grant. */
+  signOut?: (name: string) => Promise<void>
 }

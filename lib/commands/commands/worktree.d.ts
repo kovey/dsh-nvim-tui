@@ -1,4 +1,15 @@
 import type { App } from '../../kernel/app.js';
+/** Parsed `new` arguments: `--fetch` may appear anywhere after `new`. */
+export type ParsedWorktreeCreate = {
+    ok: true;
+    name?: string;
+    from?: string;
+    fetch: boolean;
+} | {
+    ok: false;
+    error: string;
+};
+export declare const parseWorktreeCreateArgs: (rest: string[]) => ParsedWorktreeCreate;
 /** Review command for one checkout: `--stat` diff of the working tree against
  *  the recorded base commit. Exported so the smoke suite can assert the exact
  *  argv without shelling out to git. */

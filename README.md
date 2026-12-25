@@ -46,7 +46,7 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
 
 | 依赖 | 要求 | 说明 |
 |---|---|---|
-| [dsh](https://www.npmjs.com/package/@deepseek-ai/dsh) | `>=0.3.0-rc.1 <0.4.0` | 已实测 **0.3.0-rc.3** 隔离宿主上的 headless 启动（`dsh --version` = `0.3.0-rc.3`，exit 0）：**最小 profile（`@deepseek-ai/dsh-base@0.3.0-rc.3` + `dsh-nvim-tui` 打包产物）下 peer 全绑定 rc.3**（`@deepseek-ai/cordis` 4.2.1），rc.3 path-mapped 类型检查 exit 0；`devDependencies` 的 15 个 `@deepseek-ai/dsh-*` 钉 `0.3.0-rc.3`（含 TUI 为官方账号 OAuth 回调挂载的 `@deepseek-ai/dsh-host-webserver`）、`@deepseek-ai/cordis` 对齐 `~4.2.1`（共 16 个 `@deepseek-ai/*`），`peerDependencies` 与 `engines.dsh` 仍声明 `>=0.3.0-rc.1 <0.4.0`（兼容 rc.1+ 宿主）；rc.1 → rc.3 对 TUI 消费面**无 breaking**（只有注释改动，见 [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)），rc.3 的 user-questions 超时面两条路径都已在 TUI 落地（blocking `timeout.id` 倒计时 + `h` hold；timed `wait:{callId,timed:true}` 的 `attachWait` claim 倒计时 / `h` 保持 / 到期释放 claim，见下）；**没有**做真实模型对话，也**没有**在 rc.3 上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke（历史真机基线仍是更早的 rc 版本）；完整 profile 未在 rc.3 上验证；0.2.2 及更早系列不再声明兼容（历史记录见 [docs/RC4-ADAPTATION.md](./docs/RC4-ADAPTATION.md)） |
+| [dsh](https://www.npmjs.com/package/@deepseek-ai/dsh) | `>=0.3.0-rc.1 <0.4.0` | 已实测 **0.3.0-rc.3** 隔离宿主上的 headless 启动（`dsh --version` = `0.3.0-rc.3`，exit 0）：**最小 profile（`@deepseek-ai/dsh-base@0.3.0-rc.3` + `dsh-nvim-tui` 打包产物）下 peer 全绑定 rc.3**（`@deepseek-ai/cordis` 4.2.1），rc.3 path-mapped 类型检查 exit 0；`devDependencies` 的 17 个 `@deepseek-ai/dsh-*` 钉 `0.3.0-rc.3`（含 TUI 挂载的 `@deepseek-ai/dsh-host-webserver`、`@deepseek-ai/dsh-client-connection`、`@deepseek-ai/dsh-deepseek-chat-import`）、`@deepseek-ai/cordis` 对齐 `~4.2.1`（共 18 个 `@deepseek-ai/*`），既有 4 条 `peerDependencies` 与 `engines.dsh` 保持 `>=0.3.0-rc.1 <0.4.0`（兼容 rc.1+ 宿主；新增的 `client-connection` / `deepseek-chat-import` 两条 peer 为 `>=0.3.0-rc.3 <0.4.0`）；rc.1 → rc.3 对 TUI 消费面**无 breaking**（只有注释改动，见 [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)），rc.3 的 user-questions 超时面两条路径都已在 TUI 落地（blocking `timeout.id` 倒计时 + `h` hold；timed `wait:{callId,timed:true}` 的 `attachWait` claim 倒计时 / `h` 保持 / 到期释放 claim，见下）；**没有**做真实模型对话，也**没有**在 rc.3 上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke（历史真机基线仍是更早的 rc 版本）；完整 profile 未在 rc.3 上验证；0.2.2 及更早系列不再声明兼容（历史记录见 [docs/RC4-ADAPTATION.md](./docs/RC4-ADAPTATION.md)） |
 | [Neovim](https://neovim.io) | 0.9+（推荐 0.10+） | 0.10+ 完整体验（输入框四边框、弹窗提示嵌入边框）；0.9 可运行但降级 |
 | Node.js | `^24.22.3 \|\| >=26.13.1` | 跟随 dsh 0.3.0-rc.1 / rc.3 的 `engines` 要求（逐字一致）；旧 Node 不在支持范围，验证在 Node 24.22.3 上完成；**TUI 启动时主动检查 Node 版本**（`src/kernel/node-version.ts`），不在范围内会在创建 App / boot 之前向 stderr 打印当前版本与 `nvm use 24.22.3` 提示并以 exit 1 退出（`--help` / `--version` 不受影响）；Node 24.22.3 起截断的 zstd 帧解压抛 `Z_BUF_ERROR`，TUI 已把该情况归为 torn → `empty` |
 
@@ -78,10 +78,13 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
   profile（安装时用 `--legacy-peer-deps`，避免 npm 把 `>=0.3.0-rc.1 <0.4.0` 解析成更新
   的 rc 版并覆盖 `dsh-base` 钉住的 rc.1）。
 - **rc.1 宿主上 TUI 可用的能力**：`/mcp` 的 MCP 管理（状态 / 重启 / 探测）与工具清单
-  （适配 rc.1 工具注册表）、`/worktree` 的 Git worktree 创建 / 列出 / 恢复 / diff、
-  `/subagents` 与 `/team` 的子代理目录 / 续聊与共享任务板——这些是既有 TUI 入口在 rc.1
-  宿主上的继续可用；rc.1 新增的 worktree `enter`/`exit`/`fetch`、子代理容量/按用户选
-  模型 API 尚未接入 TUI。
+  （适配 rc.1 工具注册表）、`/worktree` 的 Git worktree 创建 / 列出 / 进入 / 退出 /
+  恢复 / diff（含 `--fetch`）、`/subagents` 与 `/team` 的子代理目录 / 续聊与共享任务板
+  ——这些是既有 TUI 入口在 rc.1 宿主上的继续可用；rc.1 新增的 worktree
+  `enter`/`exit`/`fetch` 已接入 `/worktree new --fetch` / `/worktree enter <名称>` /
+  `/worktree exit`（旧宿主缺方法时明确提示，不崩溃），子代理对话窗的按用户选模型已接入
+  `/model <provider/model>`（调 `subagents.selectModelByUser`，旧宿主回退 `selectModel`），
+  容量查询 API 尚未接入 TUI。
 - **rc.3 支持范围**：rc.3 宿主上实际验证到的是「隔离前缀安装（`node_modules/.probe-030rc3`）
   + 最小 profile（`@deepseek-ai/dsh-base@0.3.0-rc.3` + `dsh-nvim-tui` 打包产物）headless
   启动并渲染 + 退出码 0」（`dsh --version` = `0.3.0-rc.3`，peer 全绑 rc.3 /
@@ -115,6 +118,11 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
     RC3-ADAPTATION 的验证边界）。
   **没有**做真机模型对话（隔离 `DSH_HOME` 无 API key），也没有在 rc.3 上
   逐项重跑子代理 / AgentTeam / worktree / MCP 的能力 smoke；完整 profile 未在 rc.3 上验证。
+  rc.3 的账号导出导入 / 子代理选模 / MCP 登录与导入入口已在 TUI 接入：`cordis.patch.yml`
+  新增 `connection` 与 `deepseek-chat-import` 行后，rc.3 隔离 profile 的 `--dump-config`
+  与 headless 启动 exit 0（补 `workspace` 行后 `deepseekChatImport` / `workspaceRegistry`
+  服务就绪；`mcp-manager` 与 `dsh-client-ui-connectors` 也实测可挂载但不默认写入 bundle
+  patch，按需在 profile patch 添加）；真实账号导出导入 / MCP OAuth 授权未跑 E2E。
   逐项差异、支持矩阵与未覆盖项见 [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)。
 - **rc.3 的 CUA（电脑操作）不是 TUI 功能**：rc.3 把原来的可选实验 bundle
   `@deepseek-ai/dsh-cua-bundle` 退役，CUA 折进 Web 组合 `@deepseek-ai/dsh-web-app`
@@ -127,14 +135,20 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
   工具卡、没有特判（**没有**在 rc.3 上亲测 CUA 工具）。
 - **Web / Desktop 专属变化不是 TUI 功能**：代码审阅页（Web Forge 代码评审页）、
   Web 远程（二维码登录 / 私密登录链接 / owner 批准的浏览器配对）、会话状态面板与
-  已读未读提醒、DeepSeek 官网会话导入（Web 设置 → 通用）、语音输入 / 朗读、
+  已读未读提醒、DeepSeek 官网会话导入的 Web 设置对话框 / ZIP 上传 UI、语音输入 / 朗读、
   Web 插件市场 Discover 页（`plugin_market` 工具）、Timeline、`/side` 右侧栏、
-  IM 连接器（飞书 / 企业微信 / 钉钉等）与 MCP 连接器 UI、Office 预览（Desktop 原生
+  IM 连接器（飞书 / 企业微信 / 钉钉等）与 MCP 连接器 UI、
+  Office 预览（Desktop 原生
   只读预览 / Web 侧栏文档预览）、Desktop 更新渠道，都属于 Web / Desktop 或发布链路
   （另含 LiveShare、Windows 安装器等）。TUI 不提供这些入口，也不声称支持；TUI 自己的
   `/market` 是本地插件管理、`/preview` 对 Office 文件用系统程序打开，都不是上述
-  Web / Desktop 页面。TUI 输入框的 `@` 补全只有文件与 `@session` 引用，**未实现**
-  插件引用，不声称支持。
+  Web / Desktop 页面。TUI 的 `/import deepseek` 走宿主 `deepseekChatImport` 的账号导出
+  路由（不提供 ZIP 上传 UI）；`/mcp import` 走宿主 `connectors` 服务导入 Codex / Claude
+  Code 的 MCP 配置（不是 Web 的 Connectors 标签页）。TUI 输入框的 `@` 补全在文件与
+  `@session` 引用之后加入了
+  `pluginInventory` 里的已安装插件候选（按 `moduleName` 去重，插入 canonical mention
+  `@[label](dsh-plugin:<package>)`，label 转义方括号，可被宿主 plugin-reference 展开；
+  inventory 缺失 / 为空 / 抛错时不影响文件与 `@session` 补全）。
 
 ## 主要特性
 
@@ -148,13 +162,29 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
   PTC/code 模式的子工具调用逐条渲染，图片 offload 有提示；待办逐项更新由守卫强制
   （[说明](./docs/CONFIG.md#待办清单守卫)）。
 - **文件改动**：write / edit 等工具调用自动渲染 `✎ 路径 (+N −M)` 统一 diff；
-  `/changes` 汇总本会话改动，`/diff` 左右对照审阅；`/files` 打开 netrw 文件树，
+  `/changes` 汇总本会话改动，`/diff` 左右对照审阅；`/changes` 还支持本地 git 操作
+  `stage <路径...>` / `unstage <路径...>` / `commit <信息>` / `discard <路径...>`
+  （基于活动会话 cwd，discard 先弹确认框，取消不执行）；`/files` 打开 netrw 文件树，
   `/preview` 只读预览，`/upload` 把本地文件作为 durable 附件发送。
 - **会话管理**：`/sessions` 工作区分组浏览器（`/sessions current` 只看当前项目会话）、`/fork` 分叉、`/btw` 侧问、
   `/queue` 消息队列、`/search` 跨会话搜索、`/cwd` 切换工作目录；`/outline`
   回合大纲；启动自动续上次活跃会话（类似 `claude --continue`）。
+- **DeepSeek 账号导出导入**：`/import deepseek` 经 TUI bundle patch 挂载的
+  `@deepseek-ai/dsh-client-connection` + `@deepseek-ai/dsh-deepseek-chat-import`，
+  用 in-process `createSharedFetchHandler('/api')` + `browserPeer` 调
+  `/api/deepseek-chat-import/account`（NDJSON `export/download/progress/outcome`）；
+  用 `workspaceRegistry` 选目标工作区（当前工作区高亮），显示进度/结果并刷新
+  `/sessions`；缺服务 / 失败 / 超时明确提示，不伪造成功。需要宿主有 `dsh-workspace`
+  行（`workspaceRegistry`）；真实账号导出导入未跑 E2E。
 - **子代理与工作流**：`/subagents` 目录 + 对话窗（边跑边看，可续聊 continuable
-  子代理）；`/workflow` 查看阶段树。
+  子代理）；对话窗输入 `/model <provider/model> [reasoningEffort]` 调
+  `subagents.selectModelByUser`（旧宿主回退 `selectModel`）切换该子代理模型，不发给
+  子代理；`/workflow` 查看阶段树。
+- **MCP 授权与导入**：`/mcp login <server>` 调 `mcpManager.startAuthorization` 并显示
+  授权 URL/阶段（`/mcp status` 同步显示），`/mcp logout <server>` 调 `signOut`，
+  `/mcp import` 在 `connectors` 服务可用时扫描 Codex / Claude Code 的 MCP 配置并用
+  `importServers` 逐项显示结果；缺 `mcpManager` / `connectors` 服务时明确提示（两者实测
+  可在 rc.3 profile 挂载，需按 UPGRADE 在 profile patch 添加）。
 - **多模态识图**：原生 image 直发；当前模型不支持图像时自动临时切到官方识图模型，
   回合结束切回。`<C-v>` 读剪贴板图片、`/image` 指定文件。
 - **DeepSeek 账号登录与默认模型**：`/account login` 复用官方账号插件，经 TUI 挂载的
@@ -163,7 +193,8 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
   仍可用则保留）；`/models` 与 `/model` 对 `deepseek-account` 使用宿主动态模型目录。
   详见 [docs/ACCOUNT-LOGIN.md](./docs/ACCOUNT-LOGIN.md)（自动化 smoke 用 fake 宿主，
   真实浏览器登录需手工验证）。
-- **输入效率**：`@` 文件 / `@session` 引用；`/` 命令补全（含宿主与插件注册的命令）；
+- **输入效率**：`@` 文件 / `@session` / 已安装插件引用（`dsh-plugin:` canonical mention）；
+  `/` 命令补全（含宿主与插件注册的命令）；
   精确短语走自然语言命令，模糊语句交给模型判断是否执行（`tui_command` 工具）。
 - **模型与状态栏**：模型 · effort · 缓存命中 · 上下文占用 · TTFT / tok/s · 成本 ·
   权限模式 · 排队 / jobs / 待办；`/difficulty` 按任务难度自动选模型。
@@ -207,7 +238,7 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
 | 运维 | `/settings` `/deps` `/doctor` `/plugins` `/market` `/plugin` `/mcp` |
 | 信息 | `/help` `/status` `/context` `/cost` `/changes` `/diff` `/export` `/copy` `/stats` `/outline` `/files` `/preview` |
 
-完整命令表（83 个内置命令，按分组）见 [docs/COMMANDS.md](./docs/COMMANDS.md)。
+完整命令表（84 个内置命令，按分组）见 [docs/COMMANDS.md](./docs/COMMANDS.md)。
 宿主与其他插件注册的命令也会进入补全目录，可用 `/commands` 查看。
 
 ## 配置

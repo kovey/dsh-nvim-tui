@@ -2,8 +2,9 @@
  *  wired by the commands module index). */
 import { resolve } from 'node:path'
 import { t, tf } from '../../kernel/i18n.js'
+import { activeSessionCwd, type App, type CommandArg, type SessionRec } from '../../kernel/app.js'
 import { ledgerRows, ledgerTotals, type FileChange } from '../../kernel/change-ledger.js'
-import type { App } from '../../kernel/app.js'
+import { runChangesAction } from './changes-actions.js'
 import type { WorkspaceChangesSummary } from '../../kernel/types.js'
 
 /**
@@ -128,47 +129,11 @@ const showWorkspaceChanges = async (
   else if (sel.startsWith('rev:')) await runSlash(app, '/diff ' + sel.slice(4))
 }
 
-/** `/changes` — every file THIS SESSION has changed, newest first.
- *
- * The distinction from its neighbours is the whole point:
- *   · `/deliverables` — files produced in the CURRENT TURN (turn-scoped, and it
- *     tracks produced artefacts, not every diff);
- *   · `/diff [path]`  — side-by-side review of ONE file's latest shape;
- *   · `/changes`      — the session-wide ledger: which files, how many times,
- *     net line delta. This is the "what did this task actually touch?" view.
- *
- * A path argument narrows to one file and goes straight to the review, so the
- * command is a usable entry point even for a single file.
- */
-export const changesCommand = async (app: App, a: string | undefined) => {
-  const rec = app.slices.sessions.activeId === null
-    ? undefined
-    : app.slices.sessions.live.get(app.slices.sessions.activeId)
-  if (!rec) {
-    app.notice(t('无活跃会话'))
-    return
-  }
-  const wanted = (a ?? '').trim()
-  const wsEvent = rec.workspaceChangesEvent
-  const wsSeq = wsEvent === null ? undefined : wsEvent.seq
-  const wsSvc = app.svc('workspaceChanges')
-  let summary: WorkspaceChangesSummary | undefined
-  if (wsSeq !== undefined && typeof wsSvc?.summary === 'function') {
-    try { summary = wsSvc.summary(rec.id, wsSeq) } catch { summary = undefined }
-  }
-  const ledger = app.slices.ui.changeLedger.get(rec.feed)
-  if (summary !== undefined && wsSeq !== undefined && summary.files.length > 0) {
-    const hostPaths = new Set(summary.files.map((f) => f.path))
-    const extra = ledger === undefined
-      ? []
-      : ledgerRows(ledger).filter((r) => !hostPaths.has(r.path) && !summary.files.some((f) => f.display === r.path))
-    await showWorkspaceChanges(app, rec.id, wsSeq, summary, wanted, extra)
-    return
-  }
-  if (ledger === undefined || ledger.size === 0) {
-    app.notice(t('本会话还没有文件改动'))
-    return
-  }
+const showLedgerChanges = async (
+  app: App,
+  ledger: ReadonlyMap<string, FileChange>,
+  wanted: string,
+): Promise<void> => {
   const rows = ledgerRows(ledger)
   const totals = ledgerTotals(ledger)
 
@@ -208,14 +173,78 @@ export const changesCommand = async (app: App, a: string | undefined) => {
   if (sel.startsWith('rev:')) await runSlash(app, '/diff ' + sel.slice(4))
 }
 
+const showSessionChanges = async (app: App, rec: SessionRec, wanted: string): Promise<void> => {
+  const wsEvent = rec.workspaceChangesEvent
+  const wsSeq = wsEvent === null ? undefined : wsEvent.seq
+  const wsSvc = app.svc('workspaceChanges')
+  let summary: WorkspaceChangesSummary | undefined
+  if (wsSeq !== undefined && typeof wsSvc?.summary === 'function') {
+    try { summary = wsSvc.summary(rec.id, wsSeq) } catch { summary = undefined }
+  }
+  const ledger = app.slices.ui.changeLedger.get(rec.feed)
+  if (summary !== undefined && wsSeq !== undefined && summary.files.length > 0) {
+    const hostPaths = new Set(summary.files.map((f) => f.path))
+    const extra = ledger === undefined
+      ? []
+      : ledgerRows(ledger).filter((r) => !hostPaths.has(r.path) && !summary.files.some((f) => f.display === r.path))
+    await showWorkspaceChanges(app, rec.id, wsSeq, summary, wanted, extra)
+    return
+  }
+  if (ledger === undefined || ledger.size === 0) {
+    app.notice(t('本会话还没有文件改动'))
+    return
+  }
+  await showLedgerChanges(app, ledger, wanted)
+}
+
+/** `/changes` — every file THIS SESSION has changed, newest first.
+ *
+ * The distinction from its neighbours is the whole point:
+ *   · `/deliverables` — files produced in the CURRENT TURN (turn-scoped, and it
+ *     tracks produced artefacts, not every diff);
+ *   · `/diff [path]`  — side-by-side review of ONE file's latest shape;
+ *   · `/changes`      — the session-wide ledger: which files, how many times,
+ *     net line delta. This is the "what did this task actually touch?" view.
+ *
+ * Local git subcommands act on the ACTIVE SESSION's cwd: `stage <path...>`,
+ * `unstage <path...>`, `commit <message>` and `discard <path...>` (discard
+ * asks for confirmation first). A path argument keeps the old review flow.
+ */
+export const changesCommand = async (app: App, a: string | undefined) => {
+  const rec = app.slices.sessions.activeId === null
+    ? undefined
+    : app.slices.sessions.live.get(app.slices.sessions.activeId)
+  if (!rec) {
+    app.notice(t('无活跃会话'))
+    return
+  }
+  const wanted = (a ?? '').trim()
+  if (await runChangesAction(app, activeSessionCwd(app), wanted)) return
+  await showSessionChanges(app, rec, wanted)
+}
+
+const CHANGES_ARGS: CommandArg[] = [
+  {
+    kind: 'oneof',
+    values: ['stage', 'unstage', 'commit', 'discard'],
+    byValue: {
+      stage: [{ kind: 'free', label: '<路径...>' }],
+      unstage: [{ kind: 'free', label: '<路径...>' }],
+      commit: [{ kind: 'free', label: '<提交信息>' }],
+      discard: [{ kind: 'free', label: '<路径...>' }],
+    },
+  },
+  { kind: 'free', label: '[路径]', hint: t('不填则列出全部改动过的文件') },
+]
+
 export function installChangesCommand(app: App): void {
   app.registerCommands([
     {
       name: '/changes',
-      desc: t('本会话改动过的文件（汇总）'),
-      usage: t('[路径]'),
+      desc: t('本会话改动过的文件（汇总）+ stage/unstage/commit/discard'),
+      usage: t('[路径] | stage <路径...> | unstage <路径...> | commit <信息> | discard <路径...>'),
       group: t('信息'),
-      args: [{ kind: 'free', label: '[路径]', hint: t('不填则列出全部改动过的文件') }],
+      args: CHANGES_ARGS,
       fn: (a?: string) => changesCommand(app, a),
     },
   ])

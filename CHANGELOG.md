@@ -5,6 +5,95 @@
 
 ## [Unreleased]
 
+### Added · DeepSeek 账号导入、子代理 `/model`、MCP 登录/登出/导入
+
+补齐 rc.3 的账号导出导入、子代理对话按用户选模与 MCP 授权/导入入口（AC-002 / AC-003 /
+AC-004 / AC-006）。
+
+- **`/import deepseek`**：新增 `src/commands/commands/import.ts`（命令）与
+  `import-format.ts`（NDJSON 解析 / 进度节流 / 文案 helper）。校验宿主装配
+  `deepseekChatImport` + `connection`（+ `workspaceRegistry`）后，用
+  `workspaceRegistry.list()` 列出工作区（按当前会话归属或 cwd 标 `（当前）`，picker
+  选择目标）；用 `connection.createSharedFetchHandler('/api')` + `connection.browserPeer`
+  向 `/api/deepseek-chat-import/account` POST
+  `{workspaceId, client:{version,locale,timezoneOffsetSeconds}}`
+  （`content-type: application/json`），读取 `application/x-ndjson` 的
+  `export` / `download` / `progress` / `outcome` 行并节流显示进度；成功显示会话数 /
+  工作区 / 略过 / 跳过 / 复用导出时间，失败（`ok:false` 的 reason/message）、HTTP 错误、
+  无 outcome 中断、timeout / abort 都如实提示，**不伪造成功**；每次尝试结束（含失败）都
+  调 `refreshHistory()` 刷新 `/sessions`；缺任一服务 / 无工作区 / 取消都有明确 notice。
+  超时上限默认 35 分钟（`AbortSignal.timeout`，覆盖宿主默认 30 分钟导出等待）。
+- **bundle patch / 依赖**：`cordis.patch.yml` 新增 `connection`
+  （`@deepseek-ai/dsh-client-connection`）与 `deepseek-chat-import`
+  （`@deepseek-ai/dsh-deepseek-chat-import`，`stagingDirectory:
+  !!js dshHomePath('cache','deepseek-chat-import')`）两行，复用已有 loopback
+  `webServer` 行；`package.json` 增加两者 peer（`>=0.3.0-rc.3 <0.4.0`）与 devDependency
+  `0.3.0-rc.3`，`package-lock.json` 用 Node 24.22.3 `npm install --package-lock-only`
+  更新（未 `npm ci`）。rc.3 隔离 profile（`node_modules/.probe-030rc3`）用当前
+  `lib/` + bundle patch 验证：`--dump-config` 与 headless 启动 exit 0；仅两行时
+  `connection` / `webServer` 服务就绪，补 `workspace` 行（`@deepseek-ai/dsh-workspace`）
+  后 `deepseekChatImport` / `workspaceRegistry` 就绪（最小 profile 无 `workspace` 行时
+  服务不激活，命令明确提示缺服务）；指向不存在包的行不会阻断启动（实测）。
+  `mcp-manager`（`@deepseek-ai/dsh-mcp-manager`）与 `connectors`
+  （`@deepseek-ai/dsh-client-ui-connectors`，id `connectors`）在 rc.3 同样验证可挂载
+  （`mcpManager` / `connectors` 服务就绪，exit 0），但**未**默认写入 TUI bundle patch
+  （避免与用户已有 row / 官方 web-app 组合重复 id；需要时按 UPGRADE 添加 profile patch 行）。
+- **子代理对话 `/model <provider/model> [reasoningEffort]`**：新增
+  `src/subagents/model-switch.ts`；`sendToSubagent` 在 prompt 队列校验与 optimistic
+  echo 之前拦截 `/model`，解析 provider/model（可选 reasoningEffort）后按 rc.3
+  `subagents.selectModelByUser({childSessionId, provider, model, …reasoningEffort?},
+  signal)` 切换，旧宿主回退 `selectModel(childId, selection, {kind:'user'}, signal)`；
+  成功/错误都写入子代理聊天 feed（错误不伪造成功）；非法 `/model` 只提示用法、不发给
+  子代理；普通消息发送、child/parent 路由与乐观回显保持不变。
+- **`/mcp login|logout|import`**：`mcp.ts` 拆出 `mcp-actions.ts`（dispatcher 同步拆短以
+  通过结构规范）；`login <server>` 调 `mcpManager.startAuthorization(name)`，显示
+  `authorizationUrl` + phase（`starting` 时轮询 `list()` 的 `authorization`，默认最多
+  8s；`/mcp status` 也展示授权阶段/URL/错误）；`logout <server>` 调 `signOut(name)`；
+  `import` 在 `connectors` 服务可用时用 `scanImports()` 列出 Codex / Claude Code 候选
+  （缺文件 / 不可读 / 不可导入原因 / 源中停用标记），picker 选单个或全部可导入项后调
+  `importServers([{id, digest}])` 并逐项显示 imported/skipped/failed（失败带原因）。
+  缺 `mcpManager` / `startAuthorization` / `signOut` / `connectors` / `scanImports` /
+  `importServers` 或扫描/导入抛错都明确提示；`/mcp` 用法与补全同步更新。
+- **验证**：smoke 拆出 `scripts/smoke-mcp.ts` / `scripts/smoke-import.ts`（由
+  `scripts/smoke.ts` 调用）用 fake 服务覆盖成功/失败/超时/中断/缺服务/取消/授权轮询/
+  legacy `selectModel` 场景与 helpers；Node 24.22.3 下 `npm run check`、`npm test`
+  （SMOKE PASS）、`bash scripts/standards-check.sh --quiet` 全部 exit 0。**未**运行真实
+  DeepSeek 账号导出导入 E2E、真实 MCP OAuth 授权或真实 Codex/Claude 配置导入（均
+  fake/结构化验证）；rc.3 profile 启动验证只覆盖服务装配与 headless 启动，不含真实网络导入。
+- 文档：更新 README / UPGRADE / docs/COMMANDS.md（命令表 84 条）；i18n 新文案暂以中文
+  回退（未扩 en 字典）。
+
+### Added · `/worktree` enter/exit/--fetch、`/changes` 本地 git 操作、`@` 插件引用
+
+补齐 worktree rc.1 增量面、本地改动操作与插件引用补全（AC-001 / AC-005 / AC-006）。
+
+- **`/worktree` 增加 `enter <名称>` / `exit`，`new` 支持 `--fetch`**：
+  `src/kernel/agent-extra-types.ts` 的 `WorktreeService` 扩展 `create({ name?, from?,
+  fetch? })`、`enter(agent, { name }, signal?)`、`exit(agent, signal?)` 与
+  `EnterWorktreeRequest` / `EnteredWorktree` 类型；`/worktree new <名称> [起点] [--fetch]`
+  解析 `--fetch` 传 `create fetch:true`（`--fetch` 必须带起点
+  `refs/remotes/<remote>/<branch>`，缺失或未知选项给出明确 notice 且不调宿主）；
+  `enter <名称>` 调 `worktrees.enter`、`exit` 调 `worktrees.exit`；旧宿主缺 `enter`/`exit`
+  方法时明确提示不支持，不崩溃；usage / 补全参数同步更新。
+- **`/changes` 增加本地 git 操作**：`stage <路径...>` / `unstage <路径...>` /
+  `commit <信息>` / `discard <路径...>`，在活动会话 cwd 上以 `git -C <cwd>` +
+  `execFileSync`（argv 数组、30s 超时、输出有界）执行，helper 拆到
+  `src/commands/commands/changes-actions.ts`；`discard` 必须先经 `openPicker` 确认，
+  取消时**不执行**任何 git 还原；失败 / 非 git 仓库 / 无活跃会话都有明确 notice；
+  无子命令时的原查看行为（宿主快照 / diff 账本 / 选中进 `/diff`）保持。
+- **`@` 插件引用补全**：新增 `src/commands/plugin-refs.ts`，`atQuery` 在文件与
+  `@session` 候选之后追加 `pluginInventory` `snapshot.entries` 去重候选
+  （`moduleName` 作为 package，label 用 `entryId` 回退 `moduleName`，按当前 query 过滤，
+  跳过非裸 npm 包名的 `moduleName`），插入 canonical mention
+  `@[label](dsh-plugin:<package>)`（label 转义 `\` 与方括号，与宿主 mention 语法一致）；
+  无 inventory / 空列表 / 抛错时返回空候选，不影响文件与 `@session` 补全。
+- **验证**：smoke 用 fake `worktrees` / `pluginInventory` / `fileReferences` /
+  `sessionReferenceResolver` 与**临时 git 仓库**覆盖 enter/exit/`--fetch`、旧宿主缺方法、
+  stage/unstage/commit/discard（含取消确认不执行、确认还原、git 失败、非 git、无活跃会话）、
+  插件候选去重 / query 过滤 / label 转义 / 宿主语法解析、atQuery 顺序与无/抛错 inventory
+  降级；没有在真机 rc.1/rc.3 宿主上跑 worktree 或插件引用的能力级 E2E（结构化桩）。
+- 文档：更新 README、docs/COMMANDS.md、UPGRADE.md；i18n 新文案暂以中文回退（未扩 en 字典）。
+
 ### Added · 官方账号浏览器登录 + 默认模型官方逻辑 + `/models` 账号动态目录
 
 复用官方 DeepSeek 账号插件与默认模型规则，修复 TUI 无 `webServer` 时 `/account login`

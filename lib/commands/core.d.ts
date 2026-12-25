@@ -39,8 +39,8 @@ export declare const localFileCandidates: (cwd: string, query: string) => Promis
     mention: string;
 }>>;
 /** @-completion query from the input line (dsh-at-query notify).
- *  Files first, then @session references (the official client's unified
- *  `@file`/`@session` source, in the same deterministic order). */
+ *  Files first, then @session references, then installed plugin references
+ *  (the official client's unified `@file`/`@session` source, same deterministic order). */
 export declare const atQuery: (app: App, query: string, start?: number) => Promise<void>;
 export declare const onInput: (app: App, text: string) => void;
 export declare const applyModelSelection: (app: App, next: ModelRef['current']) => Promise<void>;

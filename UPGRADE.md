@@ -120,6 +120,84 @@
   `package-lock.json`（新增 `dsh-host-webserver` 及其传递依赖压缩相关条目）；未使用
   `npm ci`。
 
+### /worktree enter/exit/--fetch、/changes 本地 git 操作、@ 插件引用（本版新增）
+
+- **无需迁移**：宿主与 Node 版本要求不变，纯 TUI 功能新增。
+- **`/worktree`**：新增 `enter <名称>` 与 `exit`（调宿主 `worktrees.enter` /
+  `worktrees.exit`），`new <名称> [起点] [--fetch]` 把 `--fetch` 传给
+  `worktrees.create({ name, from, fetch: true })`（`--fetch` 必须带起点
+  `refs/remotes/<remote>/<branch>`）。旧宿主没有 `enter`/`exit` 方法时给出明确提示，
+  不崩溃；usage 与参数补全同步更新。
+- **`/changes` 本地 git 操作**：`stage <路径...>` / `unstage <路径...>` /
+  `commit <信息>`（只提交已暂存内容，不自动 `add`）/ `discard <路径...>`；全部在活动
+  会话 cwd 上用 `git -C <cwd>` 执行（无 shell、30s 超时）。`discard` 会先弹确认框，
+  取消时不执行任何 git 操作；git 失败 / 非 git 仓库 / 无活跃会话都有明确 notice。
+  无子命令时原查看行为不变。
+- **`@` 插件引用**：`@` 补全在文件与 `@session` 之后列出 `pluginInventory` 的已安装
+  插件（按 `moduleName` 去重，label 取 `entryId` 回退 `moduleName`，按输入 query 过滤），
+  选中插入 canonical mention `@[label](dsh-plugin:<package>)`（label 转义 `\` 与方括号），
+  可被宿主 plugin-reference 展开；inventory 缺失 / 空 / 抛错时不影响文件与 `@session`
+  补全。
+- **验证边界**：smoke 用 fake 服务与临时 git 仓库覆盖上述行为，**没有**在真机 rc.1/rc.3
+  宿主上跑 worktree enter/exit/fetch 或插件引用展开的能力级 E2E。
+
+### DeepSeek 导入、子代理 `/model`、MCP 登录/导入（本版新增）
+
+- **无需迁移**：宿主与 Node 版本要求不变（`engines.dsh` / `engines.node` 不动）。
+  `cordis.patch.yml` 新增两行（复用已有 loopback `webServer` 行）：
+  - `connection` → `@deepseek-ai/dsh-client-connection`
+  - `deepseek-chat-import` → `@deepseek-ai/dsh-deepseek-chat-import`
+    （`stagingDirectory: !!js dshHomePath('cache', 'deepseek-chat-import')`）
+
+  `package.json` 增加两条 peer（`>=0.3.0-rc.3 <0.4.0`）与 devDependency `0.3.0-rc.3`，
+  `package-lock.json` 用 Node 24.22.3 `npm install --package-lock-only --ignore-scripts
+  --no-audit --no-fund` 更新（未 `npm ci`）。**若你的 profile 自己已经写了
+  `id: connection` 或 `id: deepseek-chat-import` 行**，bundle 层与 profile 层同 id 会冲突
+  （loader 拒绝 duplicate id）：升级前删掉自己的重复行（或在 profile 里按 id 覆盖 config，
+  不要再 `insert`）。
+- **`/import deepseek` 的前置**：命令需要宿主同时装配 `deepseekChatImport` +
+  `connection` + `workspaceRegistry`（`dsh-base` + 本 bundle patch 提供前两者；
+  `workspaceRegistry` 由 `@deepseek-ai/dsh-workspace` 提供，最小 profile 不自带，标准
+  `nvim-tui` profile 已由 patch 挂载 `workspace` 行）。缺任一时命令给明确 notice，不崩溃、
+  不伪造导入结果。流程：选择工作区（当前工作区标 `（当前）`）→ 经
+  `connection.createSharedFetchHandler('/api')` + `browserPeer` POST
+  `/api/deepseek-chat-import/account` → 显示 NDJSON `export/download/progress/outcome`
+  进度与结果 → 刷新 `/sessions`。`ok:false` / HTTP 失败 / 无 outcome / 超时都显示失败
+  原因且不显示成功；未登录账号等由宿主返回 `signed-out` 等原因。
+- **子代理对话 `/model`**：在 `/subagents` 对话窗输入 `/model <provider/model>
+  [reasoningEffort]` 时，文本不发给子代理，改为调 rc.3
+  `subagents.selectModelByUser({childSessionId, provider, model, …reasoningEffort?},
+  signal)`；旧宿主缺该方法时回退 `selectModel(childId, selection, {kind:'user'}, signal)`。
+  成功/错误显示在子代理聊天 feed；普通消息发送、child/parent 路由与乐观回显不变。
+- **MCP `/mcp login|logout|import`**：`login <server>` 调
+  `mcpManager.startAuthorization(name)`，打印 `authorizationUrl` + 阶段（`starting`
+  时最多等 8s，通过 `list()` 的 `authorization` 轮询；`/mcp status` 也显示阶段/URL/错误）；
+  `logout <server>` 调 `signOut(name)`；`import` 需要 `connectors` 服务，用
+  `scanImports()` 展示 Codex / Claude Code 候选并用 `importServers([{id, digest}])` 导入，
+  逐项显示 imported / skipped / failed。
+- **MCP 服务挂载（实测可挂载，不默认写入 TUI bundle patch）**：`mcpManager` 与
+  `connectors` 在 rc.3 隔离 profile 中验证可挂载并服务就绪（与 `workspace` 行一起；
+  headless exit 0），但 TUI bundle 不默认插入这两行以避免与用户已有 row / 官方 Web
+  组合重复 id（官方 `dsh-web-app` 也使用 `id: mcp-manager`；Connectors 实验 bundle 的
+  host 行 id 是 `client-ui-connectors`，服务名是 `connectors`）。需要 `/mcp login/logout`
+  或 `/mcp import` 时在 profile 的 `cordis.patch.yml` 添加（不要与已有同 id 行重复）：
+
+  ```yaml
+  - insert:
+      - id: mcp-manager
+        name: '@deepseek-ai/dsh-mcp-manager'
+      - id: connectors
+        name: '@deepseek-ai/dsh-client-ui-connectors'
+  ```
+
+  缺 `mcpManager` / `startAuthorization` / `signOut` / `connectors` /
+  `scanImports` / `importServers` 时命令均有明确提示，不崩溃、不伪造授权或导入成功。
+- **验证边界**：smoke（`scripts/smoke-mcp.ts` / `scripts/smoke-import.ts` 由
+  `scripts/smoke.ts` 调用）用 fake 服务覆盖导入成功/失败/超时/中断/缺服务/取消、授权 URL
+  与轮询、导入候选/阻止项/imported/skipped/failed、legacy selectModel 等；**没有**运行
+  真实 DeepSeek 账号导出导入 E2E、真实 MCP OAuth 授权，或真实 Codex/Claude 配置导入。
+  rc.3 隔离 profile 只验证了 bundle patch 行可加载、服务就绪与 headless 启动 exit 0。
+
 ---
 
 ## v0.7.0 → v0.7.1（dsh 0.3.0-rc.3 适配；宿主锚点前移）

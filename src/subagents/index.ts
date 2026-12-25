@@ -13,6 +13,7 @@ import type { App, AppSlices, WritableSlice } from '../kernel/app.js'
 import { registerHostHandler } from '../kernel/host-events.js'
 import { registerNvimNotification } from '../kernel/rpc.js'
 import { installSubagentsCommand } from './commands/subagents.js'
+import { parseSubagentModelCommand, runSubagentModelCommand } from './model-switch.js'
 const W = (d: AppSlices['agent']) => d as WritableSlice<AppSlices['agent']>
 
 /** Enumerate the active session's subagent children (live + persisted).
@@ -191,6 +192,13 @@ const sendToSubagent = (app: App, text: string) => {
   const parentRec = app.slices.sessions.live.get(chat.parentId)
   if (parentRec === undefined) {
     chat.feed.pushError(t('父会话已不存在，无法发送'))
+    return
+  }
+  // `/model <provider/model>` is a control command for the child, not a
+  // message: intercept it before the prompt queue and optimistic echo.
+  const modelCmd = parseSubagentModelCommand(clean)
+  if (modelCmd !== undefined) {
+    void runSubagentModelCommand(app, chat, modelCmd)
     return
   }
   // Validate the service BEFORE the optimistic echo: a failed send must

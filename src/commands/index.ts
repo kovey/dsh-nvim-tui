@@ -72,6 +72,7 @@ import { installChangesCommand } from './commands/changes.js'
 import { installOfficialCommandsCommand } from './commands/official-commands.js'
 import { installSettingsCommand } from './commands/settings.js'
 import { installAccountCommand } from './commands/account.js'
+import { installImportCommand } from './commands/import.js'
 import { installScheduleCommand } from './commands/schedule.js'
 import { installTerminalCommand } from './commands/terminal.js'
 import { installApprovalsCommand, settleApprovalFloatFailure } from './commands/approvals.js'
@@ -321,6 +322,7 @@ export function installCommands(app: App): void {
   installOfficialCommandsCommand(app)
   installSettingsCommand(app)
   installAccountCommand(app)
+  installImportCommand(app)
   installScheduleCommand(app)
   installTerminalCommand(app)
   installApprovalsCommand(app)

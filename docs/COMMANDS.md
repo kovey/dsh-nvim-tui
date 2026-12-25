@@ -4,7 +4,7 @@
 `Enter` 补全或执行）。命令目录由 runner 启动时推给 nvim，与 `/help`、命令分发
 表共用同一份注册表，不会漂移。
 
-本页是 **83 个内置命令** 的完整清单（含 `/quit`、`/branch` 两个别名）。宿主或其
+本页是 **84 个内置命令** 的完整清单（含 `/quit`、`/branch` 两个别名）。宿主或其
 他插件经 `ctx.commands` 注册的命令也会进补全目录，用 `/commands` 查看；依赖的
 宿主服务未装配时，命令会给出明确提示，而不是静默失败。
 
@@ -28,6 +28,7 @@
 | 命令 | 说明 |
 |---|---|
 | `/new [目录]` | 新建会话（可指定 cwd；无参弹目录选择器） |
+| `/import deepseek` | 从已登录的 DeepSeek 账号导入官网会话：经宿主 `connection` + `deepseekChatImport` 的 `/api/deepseek-chat-import/account`（NDJSON export/download/progress/outcome），选择目标工作区（当前工作区高亮）、显示进度/结果并刷新 `/sessions`；服务未装配或失败/超时时明确提示，不伪造结果 |
 | `/clear` | 清空当前会话屏幕（不删历史） |
 | `/quote` | 把聊天区选中/当前行作为 Markdown 引用插入输入框 |
 | `/fork [directive]` | 分叉当前会话（继承历史与血缘），directive 作为首条消息 |
@@ -46,9 +47,9 @@
 | `/skills [技能名]` | 技能目录浏览（浮窗看详情） |
 | `/fb up\|down [备注] \| clear` | 对最后一条助手消息点赞 / 点踩 / 清除反馈（消息级） |
 | `/feedback [分类] <反馈内容>` | 会话级反馈：可选分类（任务结果 / 指令遵循 / 产品交互 / 服务稳定性 / 资源成本 / 安全隐私 / 其他）+ 文本；无参数弹分类选择器与输入框 |
-| `/subagents` | 子代理目录：思考链回放 + 对话窗（continuable 子代理可续聊）；rc.2 显示 name/path/depth（层级 `L1`/`L2`…） |
+| `/subagents` | 子代理目录：思考链回放 + 对话窗（continuable 子代理可续聊）；rc.2 显示 name/path/depth（层级 `L1`/`L2`…）。对话窗内输入 `/model <provider/model> [reasoningEffort]` 不发给子代理，改为调宿主 `subagents.selectModelByUser`（旧宿主回退 `selectModel`）切换该子代理模型并显示结果/错误 |
 | `/team [on\|off\|tasks]` | rc.2 AgentTeam：开关共享任务板 / 查看任务（服务未装配时提示） |
-| `/worktree [new [名称] [起点] \| list \| restore [路径] \| diff [路径]]` | rc.2 Git worktree 创建/列出/恢复/相对 base 的 diff（宿主未装配时提示） |
+| `/worktree [new [名称] [起点] [--fetch] \| list \| enter <名称> \| exit \| restore [路径] \| diff [路径]]` | Git worktree 创建（`--fetch` 先抓远端分支）/ 列出 / 进入 / 退出 / 恢复 / 相对 base 的 diff（宿主未装配或旧宿主缺 `enter`/`exit` 时明确提示） |
 | `/workflow` | 工作流运行视图（阶段树 + agent 序列 + 日志） |
 | `/history` | 输入历史浏览（`Enter` 回填输入框，多行条目原样恢复） |
 | `/queue` | 消息队列：查看 / 编辑 / 删除 / 清空（状态栏 ⏳ 计数） |
@@ -93,7 +94,7 @@
 | 命令 | 说明 |
 |---|---|
 | `/approvals` | 本会话审批历史（批准 / 拒绝；按会话落盘，重启后仍在） |
-| `/changes [路径]` | 本会话改动过的文件汇总（次数 + 净行数）；选中即进入对照审阅 |
+| `/changes [路径] \| stage <路径...> \| unstage <路径...> \| commit <信息> \| discard <路径...>` | 本会话改动过的文件汇总（次数 + 净行数）；选中即进入对照审阅。本地 git 操作基于活动会话 cwd：`stage` 暂存、`unstage` 取消暂存、`commit` 提交（不自动 add）、`discard` 丢弃改动（先弹确认框，取消不执行）；失败 / 非 git 仓库 / 无活跃会话明确提示 |
 | `/commands [名称]` | 官方命令注册表（宿主 / 插件注册的命令） |
 | `/config` | 配置摘要 |
 | `/context` | 上下文组成分解（≈used/capacity · system/tools/messages · claim 窗口） |
@@ -108,7 +109,7 @@
 | `/copy [history\|last\|raw]` | 复制完整历史 Markdown、最后一条助手文本或原始 JSONL 到系统剪贴板 |
 | `/lines [路径]` | 文件行视图（只读浮窗，`i` 打开编辑；无参弹目录选择器） |
 | `/market [关键词 \| refresh \| update-all]` | 插件市场：精选目录按 GitHub ★ 倒序，安装 / 更新 / 卸载 + 热启停（HMR 免重启），磁盘缓存可离线 |
-| `/mcp [tools\|config\|resources\|status\|restart <server>\|probe <server>]` | MCP 汇总 / 工具清单 / 配置行 / 资源说明 / rc.2 server 状态、重启、探测 |
+| `/mcp [tools\|config\|resources\|status\|restart <server>\|probe <server>\|login <server>\|logout <server>\|import]` | MCP 汇总 / 工具清单 / 配置行 / 资源说明 / server 状态（含 rc.3 授权阶段与 URL）、重启、探测；`login` 调 `mcpManager.startAuthorization` 并打印 `authorizationUrl`/阶段，`logout` 调 `signOut`；`import` 在 `connectors` 服务可用时用 `scanImports`/`importServers` 展示并导入 Codex / Claude Code 的 MCP 配置。缺服务时明确提示 |
 | `/plugin [install\|update\|remove <spec> \| list]` | 市场目录之外的直装入口（npm 包名 / `owner/repo` / git URL）。更新 git/tag 依赖必须带新 ref，`--latest` 推不动 git ref |
 | `/plugins` | 宿主插件清单（loader 条目只读投影） |
 | `/plugins:set` | 启停本 profile `cordis.patch.yml` 里声明的插件条目（自动备份 `.bak`，重启生效） |

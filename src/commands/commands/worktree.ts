@@ -1,9 +1,10 @@
-/** dsh_tui command: /worktree — rc.2 Git worktree create/list/restore/diff.
+/** dsh_tui command: /worktree — Git worktree create/list/enter/exit/restore/diff.
  *
  *  The host owns branch/checkout creation and changes the calling session's
  *  working directory; the TUI never shells out to git for creation. Removal is
  *  not exposed by the host (archive cleanup owns it), so this command does not
- *  promise a delete operation.
+ *  promise a delete operation. `enter`/`exit`/`--fetch` are rc.1+ incremental
+ *  faces: an older host without them gets an explicit notice, never a crash.
  */
 import { execFileSync } from 'node:child_process'
 import { t, tf } from '../../kernel/i18n.js'
@@ -12,6 +13,8 @@ import type { App } from '../../kernel/app.js'
 import type { WorktreeCreation, WorktreeService } from '../../kernel/agent-extra-types.js'
 
 type Rec = NonNullable<ReturnType<App['slices']['sessions']['live']['get']>>
+
+const NAME_RE = /^[a-z0-9][a-z0-9-]*$/
 
 const serviceOf = (app: App): WorktreeService | undefined =>
   (app.svc as unknown as (name: string) => WorktreeService | undefined)('worktrees')
@@ -47,17 +50,67 @@ const choose = async (app: App, rows: WorktreeCreation[], title: string): Promis
 const targetOf = async (app: App, rows: WorktreeCreation[], tail: string, title: string): Promise<WorktreeCreation | undefined> =>
   rows.find((r) => r.worktree.path === tail) ?? (tail === '' ? await choose(app, rows, title) : undefined)
 
-const createAction = async (app: App, rec: Rec, svc: WorktreeService, rest: string[]): Promise<void> => {
-  const [name, from] = rest
-  if (name !== undefined && !/^[a-z0-9][a-z0-9-]*$/.test(name)) {
-    app.notice(t('worktree 名称只能是小写字母/数字/连字符，且以字母开头'))
-    return
+/** Parsed `new` arguments: `--fetch` may appear anywhere after `new`. */
+export type ParsedWorktreeCreate =
+  | { ok: true; name?: string; from?: string; fetch: boolean }
+  | { ok: false; error: string }
+
+export const parseWorktreeCreateArgs = (rest: string[]): ParsedWorktreeCreate => {
+  const unknown = rest.find((tok) => tok.startsWith('--') && tok !== '--fetch')
+  if (unknown !== undefined) return { ok: false, error: tf('未知选项: {0}', [unknown]) }
+  const fetch = rest.includes('--fetch')
+  const [name, from] = rest.filter((tok) => tok !== '--fetch')
+  if (fetch && from === undefined) {
+    return { ok: false, error: t('--fetch 需要指定起点（refs/remotes/<remote>/<branch>）') }
   }
-  const created = await svc.create(rec.handle.agent, {
+  return {
+    ok: true,
     ...(name === undefined ? {} : { name }),
     ...(from === undefined ? {} : { from }),
-  }, AbortSignal.timeout(300_000))
+    fetch,
+  }
+}
+
+const validateName = (app: App, name: string): boolean => {
+  if (!NAME_RE.test(name)) {
+    app.notice(t('worktree 名称只能是小写字母/数字/连字符，且以字母开头'))
+    return false
+  }
+  return true
+}
+
+const createAction = async (app: App, rec: Rec, svc: WorktreeService, rest: string[]): Promise<void> => {
+  const parsed = parseWorktreeCreateArgs(rest)
+  if (!parsed.ok) { app.notice(parsed.error); return }
+  if (parsed.name !== undefined && !validateName(app, parsed.name)) return
+  const request = {
+    ...(parsed.name === undefined ? {} : { name: parsed.name }),
+    ...(parsed.from === undefined ? {} : { from: parsed.from }),
+    ...(parsed.fetch ? { fetch: true } : {}),
+  }
+  const created = await svc.create(rec.handle.agent, request, AbortSignal.timeout(300_000))
   app.notice(tf('已创建并进入 worktree {0}（{1}）', [created.branch, created.path]))
+}
+
+const enterAction = async (app: App, rec: Rec, svc: WorktreeService, tail: string): Promise<void> => {
+  const name = tail.trim()
+  if (name === '') { app.notice(t('用法: /worktree enter <名称>')); return }
+  if (!validateName(app, name)) return
+  if (typeof svc.enter !== 'function') {
+    app.notice(t('当前宿主不支持 worktree enter（需要 rc.1+ dsh-experimental-worktree）'))
+    return
+  }
+  const entered = await svc.enter(rec.handle.agent, { name }, AbortSignal.timeout(300_000))
+  app.notice(tf('已进入 worktree {0}（{1}）', [entered.branch ?? name, entered.path]))
+}
+
+const exitAction = async (app: App, rec: Rec, svc: WorktreeService): Promise<void> => {
+  if (typeof svc.exit !== 'function') {
+    app.notice(t('当前宿主不支持 worktree exit（需要 rc.1+ dsh-experimental-worktree）'))
+    return
+  }
+  const left = await svc.exit(rec.handle.agent, AbortSignal.timeout(300_000))
+  app.notice(tf('已退出 worktree {0}（回到 {1}）', [left.branch ?? left.path, left.repositoryRoot]))
 }
 
 const restoreAction = async (app: App, rec: Rec, svc: WorktreeService, tail: string): Promise<void> => {
@@ -96,6 +149,17 @@ const diffAction = async (app: App, rec: Rec, tail: string): Promise<void> => {
   }
 }
 
+const runWorktreeVerb = async (app: App, rec: Rec, svc: WorktreeService, verb: string, rest: string[]): Promise<void> => {
+  const tail = rest.join(' ').trim()
+  if (verb === 'list') await showList(app, rowsOf(app, rec))
+  else if (verb === 'new') await createAction(app, rec, svc, rest)
+  else if (verb === 'enter') await enterAction(app, rec, svc, tail)
+  else if (verb === 'exit') await exitAction(app, rec, svc)
+  else if (verb === 'restore') await restoreAction(app, rec, svc, tail)
+  else if (verb === 'diff') await diffAction(app, rec, tail)
+  else app.notice(t('用法: /worktree [new [名称] [起点] [--fetch] | list | enter <名称> | exit | restore [路径] | diff [路径]]'))
+}
+
 export const worktreeCommand = async (app: App, a?: string): Promise<void> => {
   const rec = app.slices.sessions.activeId === null ? undefined : app.slices.sessions.live.get(app.slices.sessions.activeId)
   if (!rec) { app.notice(t('无活跃会话')); return }
@@ -105,13 +169,8 @@ export const worktreeCommand = async (app: App, a?: string): Promise<void> => {
     return
   }
   const [verb = 'list', ...rest] = (a ?? '').trim() === '' ? [] : (a ?? '').trim().split(/\s+/)
-  const tail = rest.join(' ').trim()
   try {
-    if (verb === 'list') await showList(app, rowsOf(app, rec))
-    else if (verb === 'new') await createAction(app, rec, svc, rest)
-    else if (verb === 'restore') await restoreAction(app, rec, svc, tail)
-    else if (verb === 'diff') await diffAction(app, rec, tail)
-    else app.notice(t('用法: /worktree [new [名称] [起点] | list | restore [路径] | diff [路径]]'))
+    await runWorktreeVerb(app, rec, svc, verb, rest)
   } catch (err) {
     app.notice(tf('worktree 操作失败: {0}', [(err as Error).message]))
   }
@@ -120,10 +179,10 @@ export const worktreeCommand = async (app: App, a?: string): Promise<void> => {
 export function installWorktreeCommand(app: App): void {
   app.registerCommands([{
     name: '/worktree',
-    desc: t('Git worktree 创建/列出/恢复/diff（rc.2）'),
-    usage: t('[new [名称] [起点] | list | restore [路径] | diff [路径]]'),
+    desc: t('Git worktree 创建/列出/进入/退出/恢复/diff（rc.1+）'),
+    usage: t('[new [名称] [起点] [--fetch] | list | enter <名称> | exit | restore [路径] | diff [路径]]'),
     group: t('会话'),
-    args: [{ kind: 'oneof', values: ['new', 'list', 'restore', 'diff'] }],
+    args: [{ kind: 'oneof', values: ['new', 'list', 'enter', 'exit', 'restore', 'diff'] }],
     fn: (a?: string) => worktreeCommand(app, a),
   }])
 }

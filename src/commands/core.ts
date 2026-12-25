@@ -303,11 +303,10 @@ export const localFileCandidates = async (cwd: string, query: string): Promise<A
 }
 
 /** @-completion query from the input line (dsh-at-query notify).
- *  Files first, then @session references (the official client's unified
- *  `@file`/`@session` source, in the same deterministic order). */
+ *  Files first, then @session references, then installed plugin references
+ *  (the official client's unified `@file`/`@session` source, same deterministic order). */
 export const atQuery = async (app: App, query: string, start = 0): Promise<void> => {
-  const rec = app.slices.sessions.activeId === null ? undefined : app.slices.sessions.live.get(app.slices.sessions.activeId)
-  const agent = rec?.handle.agent
+  const agent = (app.slices.sessions.activeId === null ? undefined : app.slices.sessions.live.get(app.slices.sessions.activeId))?.handle.agent
   let items: Array<{ path: string; mention: string }> = []
   const atSignal = AbortSignal.timeout(4000)
   try {
@@ -345,6 +344,7 @@ export const atQuery = async (app: App, query: string, start = 0): Promise<void>
       }
     } catch {}
   }
+  items.push(...await (await import('./plugin-refs.js')).pluginCandidates(app, query))
   await app.luaCall('require("dsh_tui").set_at_menu(...)', [items, start]).catch(() => {})
 }
 

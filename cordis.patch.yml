@@ -19,3 +19,18 @@
       config:
         host: '127.0.0.1'
         port: 0
+
+    # rc.3 generic Connection + DeepSeek chat import (for /import deepseek).
+    # Connection mounts its /api route on the loopback webServer above (the
+    # TUI calls it in-process with createSharedFetchHandler('/api') +
+    # browserPeer); deepseek-chat-import registers the owner-only
+    # POST /api/deepseek-chat-import/account route and injects
+    # typert/connection/agents/sessionData/sessionPersistence/workspaceRegistry
+    # (workspaceRegistry comes from the profile's dsh-workspace row).
+    - id: connection
+      name: '@deepseek-ai/dsh-client-connection'
+
+    - id: deepseek-chat-import
+      name: '@deepseek-ai/dsh-deepseek-chat-import'
+      config:
+        stagingDirectory: !!js dshHomePath('cache', 'deepseek-chat-import')

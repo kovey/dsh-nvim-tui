@@ -229,7 +229,8 @@ launcher 的行为。
   archive 清理路径不再经 Session 沙箱（Git 以用户归档授权运行）并新增 `within()` 等内部
   整理；投影读取改走 `sessionProjections`（不再直接读缓存）。
 - **TUI**：`/worktree new/list/restore/diff` 与 rc.1 兼容，无源码改动；rc.1 新增的
-  `enter`/`exit`/`fetch` 未接入 TUI（不声称支持）。
+  `enter`/`exit`/`fetch` 在本适配报告中尚未接入 TUI（后续版本已接入 `/worktree enter
+  <名称>` / `exit` / `new --fetch`，见 CHANGELOG 与 docs/COMMANDS.md）。
 
 ### 6. subagent / AgentTeam（增量）
 
@@ -318,7 +319,8 @@ launcher 的行为。
   证明。真正 `npm ci` 后应重跑 build/check/test，并确认 `lib/` 产物 diff 符合预期。
 - **`projectionValue` 仍依赖已弃用的 `snapshot`**：rc.1 保留 `snapshot`（转调
   `getProjections`）所以当前可用，但后续版本可能移除；这是下一步可跟进项。
-- **rc.1 新增但未接入 TUI 的能力**：worktree `enter`/`exit`/`fetch`、子代理
+- **rc.1 新增但当时未接入 TUI 的能力**：worktree `enter`/`exit`/`fetch`（后续版本已接入
+  `/worktree enter <名称>` / `exit` / `new --fetch`）、子代理
   `capacityOf` / `selectModel` / `selectModelByUser`、MCP OAuth 授权入口
   （`startAuthorization` / `signOut`）、`sessionData` 状态读取 API；本文件不声称 TUI 支持。
 - **Node 门槛的来源**：`engines.node` 与 rc.1 dsh 一致；**dsh 启动器本身**在 Node 24.18
