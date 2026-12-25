@@ -38,6 +38,15 @@
 >   取消 / 请求 abort 时 abort attach 流并清理；`attachWait` 缺失 / 抛错 / 无首帧 / 无 `agent`
 >   降级为旧界面；blocking 到 0 不通知、旧请求（无 `timeout` / `wait`）行为完全不变
 >   （见下「已实现：user-questions 超时 UI」）。
+>
+> **rc.5 真机验证另见**（v0.7.2）：在真实 `nvim-tui` profile 的 rc.5 等价副本
+> （`node_modules/.probe-030rc3/rc5-verify`）上验证了服务装配（`worktrees` / `mcpManager` /
+> `connectors` PRESENT）、headless 启动 exit 0 与真实 TUI 会话命令级 E2E（`/worktree
+> new|list|exit`、`/changes stage|commit`、`@` 插件候选、`/mcp import` 扫描候选、
+> `/mcp login|logout` 不存在 server 报错、`/import deepseek` 无工作区提示）；真实 DeepSeek
+> 账号导出导入、MCP OAuth 授权**成功**、Codex / Claude 配置真正导入、子代理 `/model` 命令级
+> E2E 仍未验证。本文件的支持矩阵仍只描述 **rc.3**；rc.5 记录见
+> [CHANGELOG v0.7.2](../CHANGELOG.md) 与 [UPGRADE v0.7.1 → v0.7.2](../UPGRADE.md)。
 
 - 适配日期：2026-12-17
 - 目标宿主：`@deepseek-ai/dsh@0.3.0-rc.3`（npm）

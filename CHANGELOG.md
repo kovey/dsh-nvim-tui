@@ -3,7 +3,52 @@
 本文件记录 dsh-nvim-tui 各版本的改动与新增。版本号遵循语义化约定，
 每个版本标签的附注与本表对应条目一致。
 
-## [Unreleased]
+## [v0.7.2] — 2026-12-25
+
+### 发布要点
+
+本版收口 5 项 TUI 缺口并合入 rc.5 真机修复：`/worktree enter|exit|--fetch` 与
+`/changes` 本地 git 操作、`@` 插件引用补全；`/import deepseek` 账号导入、子代理对话
+`/model`、`/mcp login|logout|import`；官方账号浏览器登录（loopback `webServer` 回调）+
+默认模型官方逻辑 + `/models` 账号动态目录；`/sessions current` 仅当前项目会话；以及
+TUI bundle patch 默认挂载 `worktrees` / `mcpManager` / `connectors`（旧 profile 手工行需
+删除）。`/worktree list` 浮窗在真实 nvim 下因条目含换行打不开的问题已修复。
+
+**rc.5 真机验证（真实 `nvim-tui` profile 等价副本，`node_modules/.probe-030rc3/rc5-verify`；
+环境 Node v26.15.0 / dsh 0.3.0-rc.5 / nvim 0.12.5，见 `out/versions.txt`）**：
+`dsh --profile nvim-tui --dump-config` exit 0 且新增三行进入组合；只读服务探针
+（`out/service-probe.json`）报 `worktrees` / `mcpManager` / `connectors` 全部 PRESENT
+（`worktrees.create/enter/exit`、`mcpManager.startAuthorization/signOut/list`、
+`connectors.scanImports/importServers` 均为 function；`pluginInventory` 140 → 143）；
+headless 启动 exit 0（`boot-complete` → `quit code=0` → `nvim-exit code=0`）。真实 TUI 会话
+的命令级 E2E（`cmd-e2e/report.json` + `cmd-e2e/transcript.txt`）跑通：`/worktree new` /
+`list`（浮窗正常打开，branch 与 base 分两条显示）/ `exit`；`/changes stage` / `commit`
+（临时 git 仓库真实暂存与提交）；`/mcp import` 扫描到 Codex 1 个 + Claude Code 3 个候选
+（picker 展示后取消，profile 文件未变）；`/mcp login` / `logout` 对不存在 server 的报错
+路径；`/import deepseek` 的无工作区提示；`@` 补全菜单同时列出插件（20 个）/ 文件 / 会话
+候选；进程 exit 0。
+
+**本版不声称（未验证）**：`/import deepseek` 真实 DeepSeek 账号导出导入（需真实账号凭据与
+工作区，真机只验证到「没有可用工作区」提示，成功/失败路径由 fake smoke 覆盖）；MCP OAuth
+授权**成功**（真机只验证 `startAuthorization` 方法存在与不存在 server 的报错，未走真实浏览器
+授权流程）；`/mcp import` 的真实导入执行（真机只验证扫描候选与 picker，选择后取消；
+`importServers` 成功/失败由 fake smoke 覆盖）；Codex / Claude 配置真正导入后的结果；
+**子代理 `/model` 的命令级 E2E**（仅 fake smoke 覆盖）；`/worktree --fetch` 与
+`/changes unstage|discard` 未在 rc.5 真机 E2E 中执行（仅 smoke）；真实模型对话与真实账号
+浏览器登录（`/account login`）未跑端到端。
+
+版本号已统一：`package.json`、`package-lock.json`、`src/kernel/app.ts` 的 `BUILD_VERSION`
+均为 `0.7.2`（Node 24.22.3 `npm version 0.7.2 --no-git-tag-version`）。
+
+### Fixed · `/worktree list` 浮窗在真实 nvim 打不开（条目含换行）
+
+`/worktree list` 旧实现把每个 worktree 的 branch/path 与 base/repositoryRoot 拼成一个含
+`\n` 的字符串作为 `show_lines_float` 的单个条目，而 `nvim_buf_set_lines` 拒绝含换行的条目
+（`'replacement string' item contains newlines`），真实 nvim 上整个浮窗打不开；fake smoke
+不执行 Lua，只检查 join 后的字符串，所以此前没有暴露。现在每个 worktree 拆成两条
+（`●/○ <branch>  <path>` 与 `  base <sha12> · <repositoryRoot>`）；真实 rc.5 profile 的命令级
+E2E `/worktree list` 已确认浮窗正常显示并可 `Esc`/`q` 关闭
+（`node_modules/.probe-030rc3/rc5-verify/cmd-e2e/report.json` step `2b-worktree-list`）。
 
 ### Changed · 默认挂载 worktrees / mcpManager / connectors（rc.5 真实 profile 验证）
 
@@ -118,6 +163,8 @@ AC-004 / AC-006）。
   stage/unstage/commit/discard（含取消确认不执行、确认还原、git 失败、非 git、无活跃会话）、
   插件候选去重 / query 过滤 / label 转义 / 宿主语法解析、atQuery 顺序与无/抛错 inventory
   降级；没有在真机 rc.1/rc.3 宿主上跑 worktree 或插件引用的能力级 E2E（结构化桩）。
+  rc.5 真实 profile 上已跑 `/worktree new|list|exit`、`/changes stage|commit` 与 `@` 插件
+  候选菜单的命令级 E2E（`--fetch`、`unstage|discard` 仍仅 smoke），见上方「发布要点」。
 - 文档：更新 README、docs/COMMANDS.md、UPGRADE.md；i18n 新文案暂以中文回退（未扩 en 字典）。
 
 ### Added · 官方账号浏览器登录 + 默认模型官方逻辑 + `/models` 账号动态目录

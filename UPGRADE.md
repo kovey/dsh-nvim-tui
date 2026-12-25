@@ -20,7 +20,7 @@
 
 | 你的现状 | 读这一节 |
 |---|---|
-| nvim-tui v0.7.1（宿主 0.3.0-rc.3） | [v0.7.1 → 下一版（/sessions current + 官方账号登录；宿主不变）](#v071--下一版sessions-current--官方账号登录宿主不变) |
+| nvim-tui v0.7.1（宿主 0.3.0-rc.3） | [v0.7.1 → v0.7.2（5 项 TUI 缺口 + rc.5 真机修复；宿主不变）](#v071--v0725-项-tui-缺口--rc5-真机修复宿主不变) |
 | nvim-tui v0.7.0（宿主 0.3.0-rc.1） | [v0.7.0 → v0.7.1（dsh 0.3.0-rc.3 适配；宿主锚点前移）](#v070--v071dsh-030-rc3-适配宿主锚点前移) |
 | nvim-tui v0.6.11（宿主 0.2.2-rc.4） | [v0.6.11 → v0.7.0（dsh 0.3.0-rc.1 适配；宿主锚点前移）](#v0611--v070dsh-030-rc1-适配宿主锚点前移) |
 | nvim-tui v0.6.10（宿主 0.2.2-rc.4） | [v0.6.10 → v0.6.11（approval 多行 reason / unavailable 修复；宿主不变）](#v0610--v0611approval-多行-reason--unavailable-修复宿主不变) |
@@ -58,13 +58,25 @@
 
 ---
 
-## v0.7.1 → 下一版（/sessions current + 官方账号登录；宿主不变）
+## v0.7.1 → v0.7.2（5 项 TUI 缺口 + rc.5 真机修复；宿主不变）
 
-> **结论先行**：宿主与 Node 都不变（`engines.dsh` / `engines.node` 不动）；这是无破坏的 TUI
-> 功能新增 —— `/sessions` 增加第四个筛选参数 `current`：只展示当前项目会话，并照常隐藏已归档
-> 会话。既有 `/sessions`（默认 `hide`）、`/sessions all`、`/sessions only` 的归档筛选语义
-> **完全不变**。版本号尚未 bump：`package.json`、`package-lock.json`、`src/kernel/app.ts` 的
-> `BUILD_VERSION` 仍为 `0.7.1`，发布时统一。
+> **结论先行**：宿主与 Node 都不变（`engines.dsh` / `engines.node` 不动）；本版无破坏性变更，
+> 收口 5 项 TUI 缺口并合入 rc.5 真机修复：`/worktree enter|exit|--fetch` 与 `/changes` 本地
+> git 操作、`@` 插件引用补全；`/import deepseek` 账号导入、子代理 `/model`、
+> `/mcp login|logout|import`；官方账号浏览器登录 + 默认模型官方逻辑 + `/models` 动态目录；
+> `/sessions current` 仅当前项目会话（既有 `/sessions` 默认 `hide`、`all`、`only` 的归档筛选
+> 语义**完全不变**）；以及 bundle patch 默认挂载 `worktrees` / `mcpManager` / `connectors`。
+> 本版以 **v0.7.2** 发布，版本号已统一：`package.json`、`package-lock.json`、
+> `src/kernel/app.ts` 的 `BUILD_VERSION` 均为 `0.7.2`（Node 24.22.3
+> `npm version 0.7.2 --no-git-tag-version`）。
+>
+> **验证边界（如实说明）**：rc.5 真实 `nvim-tui` profile 等价副本上验证了服务装配、headless
+> 启动 exit 0 与真实 TUI 会话的命令级 E2E（`/worktree new|list|exit`、`/changes stage|commit`、
+> `/mcp import` 扫描候选、`/mcp login|logout` 不存在 server 报错、`/import deepseek` 无工作区
+> 提示、`@` 插件候选菜单，见 `node_modules/.probe-030rc3/rc5-verify/cmd-e2e/report.json`）；
+> **未验证**：真实 DeepSeek 账号导出导入、MCP OAuth 授权成功、Codex / Claude 配置真正导入、
+> 子代理 `/model` 命令级 E2E、`/worktree --fetch` 与 `/changes unstage|discard` 真机执行、
+> 真实模型对话与真实浏览器账号登录（各节另有说明）。
 
 ### 你需要做什么
 
@@ -82,6 +94,14 @@
   未分组 live（`header.cwd`）、`historyHeaders`（`h.cwd`）、`historyById` 其他目录行
   （`h.cwd`）以及「未分组」子选择器都按同一 cwd 匹配；其他项目会话不会泄漏、同一会话不重复
   显示。
+
+### /worktree list 浮窗修复（本版修复）
+
+- **无需迁移**。`/worktree list` 旧实现把每个 worktree 的 branch/path 与 base/repositoryRoot
+  拼成一个含 `\n` 的字符串作为 `show_lines_float` 的单个条目，而 `nvim_buf_set_lines` 拒绝
+  含换行的条目（`'replacement string' item contains newlines`），真实 nvim 上整个浮窗打不开。
+  现在每个 worktree 拆成两条（branch/path 一条、base/repositoryRoot 一条）；rc.5 真实
+  profile 的命令级 E2E 已确认浮窗正常打开并可 `Esc`/`q` 关闭。
 
 ### 默认挂载 worktrees / mcpManager / connectors（本版变更）
 
@@ -111,9 +131,12 @@
   enter/exit`、`startAuthorization/signOut/list`、`scanImports/importServers` 为
   function）；不带 overlay 的 headless 启动 exit 0（`boot-complete` → `quit code=0` →
   `nvim-exit code=0`），stderr 只有既有的 `dsh-chat-interaction@0.2.1` 版本不兼容跳过
-  警告，无 failed activation。**没有**跑真实网络 E2E：MCP OAuth 授权（`startAuthorization`
-  需要真实浏览器/凭据）、真实 Codex / Claude Code 配置导入、真实 DeepSeek 账号导出导入，
-  也没有在真实 TUI 会话里逐项手工执行这些命令。
+  警告，无 failed activation。真实 TUI 会话的命令级 E2E（`cmd-e2e/report.json`）另跑通：
+  `/worktree new|list|exit`、`/changes stage|commit`、`/mcp import` 扫描候选（picker 后
+  取消，profile 文件未变）、`/mcp login|logout` 不存在 server 报错、`/import deepseek`
+  无工作区提示与 `@` 插件候选菜单（20 个插件）。**未验证**：真实 DeepSeek 账号导出导入
+  （真实账号/工作区）、MCP OAuth 授权**成功**（`startAuthorization` 只验证方法存在与报错
+  路径）、Codex / Claude 配置真正导入（真机只看到扫描候选）、子代理 `/model` 命令级 E2E。
 
 ### 官方账号浏览器登录与默认模型（本版新增）
 
@@ -170,8 +193,11 @@
   选中插入 canonical mention `@[label](dsh-plugin:<package>)`（label 转义 `\` 与方括号），
   可被宿主 plugin-reference 展开；inventory 缺失 / 空 / 抛错时不影响文件与 `@session`
   补全。
-- **验证边界**：smoke 用 fake 服务与临时 git 仓库覆盖上述行为，**没有**在真机 rc.1/rc.3
-  宿主上跑 worktree enter/exit/fetch 或插件引用展开的能力级 E2E。
+- **验证边界**：smoke 用 fake 服务与临时 git 仓库覆盖上述行为；rc.5 真实 profile 的命令级
+  E2E 已验证 `/worktree new|list|exit`（浮窗分行显示）、`/changes stage|commit` 与 `@` 插件
+  候选菜单（见 `node_modules/.probe-030rc3/rc5-verify/cmd-e2e/report.json`）。**没有**在真机
+  rc.1/rc.3 宿主上跑能力级 E2E；`/worktree --fetch`、`/changes unstage|discard` 真机执行与
+  插件引用展开后的宿主展开结果仍只有 smoke / 结构化桩。
 
 ### DeepSeek 导入、子代理 `/model`、MCP 登录/导入（本版新增）
 
@@ -216,8 +242,11 @@
   不伪造授权或导入成功。
 - **验证边界**：smoke（`scripts/smoke-mcp.ts` / `scripts/smoke-import.ts` 由
   `scripts/smoke.ts` 调用）用 fake 服务覆盖导入成功/失败/超时/中断/缺服务/取消、授权 URL
-  与轮询、导入候选/阻止项/imported/skipped/failed、legacy selectModel 等；**没有**运行
-  真实 DeepSeek 账号导出导入 E2E、真实 MCP OAuth 授权，或真实 Codex/Claude 配置导入。
+  与轮询、导入候选/阻止项/imported/skipped/failed、legacy selectModel 等；rc.5 真实 profile
+  的命令级 E2E 验证了 `/mcp import` 扫描候选（Codex 1 + Claude Code 3，picker 后取消）、
+  `/mcp login|logout` 不存在 server 报错与 `/import deepseek` 无工作区提示。
+  **没有**运行真实 DeepSeek 账号导出导入 E2E、真实 MCP OAuth 授权**成功**、真实
+  Codex/Claude 配置导入执行，或子代理 `/model` 的命令级 E2E（均只有 fake/结构化验证）。
   rc.3 隔离 profile 只验证了 bundle patch 行可加载、服务就绪与 headless 启动 exit 0；
   rc.5 真实 profile 等价副本的三服务 PRESENT 与 headless 启动见上方「默认挂载」小节。
 

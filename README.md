@@ -46,7 +46,7 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
 
 | 依赖 | 要求 | 说明 |
 |---|---|---|
-| [dsh](https://www.npmjs.com/package/@deepseek-ai/dsh) | `>=0.3.0-rc.1 <0.4.0` | 已实测 **0.3.0-rc.3** 隔离宿主与 **0.3.0-rc.5** 真实 `nvim-tui` profile 等价副本上的 headless 启动（exit 0）：**最小 profile（`@deepseek-ai/dsh-base@0.3.0-rc.3` + `dsh-nvim-tui` 打包产物）下 peer 全绑定 rc.3**（`@deepseek-ai/cordis` 4.2.1），rc.3 path-mapped 类型检查 exit 0；`devDependencies` 的 20 个 `@deepseek-ai/dsh-*` 钉 `0.3.0-rc.3`（含 TUI 挂载的 `@deepseek-ai/dsh-host-webserver`、`@deepseek-ai/dsh-client-connection`、`@deepseek-ai/dsh-deepseek-chat-import`、`@deepseek-ai/dsh-experimental-worktree`、`@deepseek-ai/dsh-mcp-manager`、`@deepseek-ai/dsh-client-ui-connectors`）、`@deepseek-ai/cordis` 对齐 `~4.2.1`（共 21 个 `@deepseek-ai/*`），既有 4 条 `peerDependencies` 与 `engines.dsh` 保持 `>=0.3.0-rc.1 <0.4.0`（兼容 rc.1+ 宿主；新增的 5 条 peer 为 `>=0.3.0-rc.3 <0.4.0`）；rc.1 → rc.3 对 TUI 消费面**无 breaking**（只有注释改动，见 [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)），rc.3 的 user-questions 超时面两条路径都已在 TUI 落地（blocking `timeout.id` 倒计时 + `h` hold；timed `wait:{callId,timed:true}` 的 `attachWait` claim 倒计时 / `h` 保持 / 到期释放 claim，见下）；**没有**做真实模型对话，也**没有**在 rc.3 上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke（历史真机基线仍是更早的 rc 版本）；完整 profile 未在 rc.3 上验证，rc.5 上以真实 `nvim-tui` profile 等价副本验证 headless 启动与三服务挂载（见下）；0.2.2 及更早系列不再声明兼容（历史记录见 [docs/RC4-ADAPTATION.md](./docs/RC4-ADAPTATION.md)） |
+| [dsh](https://www.npmjs.com/package/@deepseek-ai/dsh) | `>=0.3.0-rc.1 <0.4.0` | 已实测 **0.3.0-rc.3** 隔离宿主与 **0.3.0-rc.5** 真实 `nvim-tui` profile 等价副本上的 headless 启动（exit 0）：**最小 profile（`@deepseek-ai/dsh-base@0.3.0-rc.3` + `dsh-nvim-tui` 打包产物）下 peer 全绑定 rc.3**（`@deepseek-ai/cordis` 4.2.1），rc.3 path-mapped 类型检查 exit 0；`devDependencies` 的 20 个 `@deepseek-ai/dsh-*` 钉 `0.3.0-rc.3`（含 TUI 挂载的 `@deepseek-ai/dsh-host-webserver`、`@deepseek-ai/dsh-client-connection`、`@deepseek-ai/dsh-deepseek-chat-import`、`@deepseek-ai/dsh-experimental-worktree`、`@deepseek-ai/dsh-mcp-manager`、`@deepseek-ai/dsh-client-ui-connectors`）、`@deepseek-ai/cordis` 对齐 `~4.2.1`（共 21 个 `@deepseek-ai/*`），既有 4 条 `peerDependencies` 与 `engines.dsh` 保持 `>=0.3.0-rc.1 <0.4.0`（兼容 rc.1+ 宿主；新增的 5 条 peer 为 `>=0.3.0-rc.3 <0.4.0`）；rc.1 → rc.3 对 TUI 消费面**无 breaking**（只有注释改动，见 [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)），rc.3 的 user-questions 超时面两条路径都已在 TUI 落地（blocking `timeout.id` 倒计时 + `h` hold；timed `wait:{callId,timed:true}` 的 `attachWait` claim 倒计时 / `h` 保持 / 到期释放 claim，见下）；**没有**做真实模型对话，也**没有**在 rc.3 上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke（历史真机基线仍是更早的 rc 版本）；完整 profile 未在 rc.3 上验证，rc.5 上以真实 `nvim-tui` profile 等价副本验证 headless 启动、三服务挂载与真实 TUI 会话命令级 E2E（`/worktree new|list|exit`、`/changes stage|commit`、`@` 插件候选、`/mcp import` 扫描；真实账号导入 / MCP OAuth 成功 / 子代理 `/model` 命令级未跑，见下）；0.2.2 及更早系列不再声明兼容（历史记录见 [docs/RC4-ADAPTATION.md](./docs/RC4-ADAPTATION.md)） |
 | [Neovim](https://neovim.io) | 0.9+（推荐 0.10+） | 0.10+ 完整体验（输入框四边框、弹窗提示嵌入边框）；0.9 可运行但降级 |
 | Node.js | `^24.22.3 \|\| >=26.13.1` | 跟随 dsh 0.3.0-rc.1 / rc.3 的 `engines` 要求（逐字一致）；旧 Node 不在支持范围，验证在 Node 24.22.3 上完成；**TUI 启动时主动检查 Node 版本**（`src/kernel/node-version.ts`），不在范围内会在创建 App / boot 之前向 stderr 打印当前版本与 `nvm use 24.22.3` 提示并以 exit 1 退出（`--help` / `--version` 不受影响）；Node 24.22.3 起截断的 zstd 帧解压抛 `Z_BUF_ERROR`，TUI 已把该情况归为 torn → `empty` |
 
@@ -136,8 +136,13 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
   （`create/enter/exit`、`startAuthorization/signOut/list`、
   `scanImports/importServers` 均为 function）；headless 启动 exit 0（`boot-complete` →
   `quit code=0` → `nvim-exit code=0`），stderr 只有既有的 `dsh-chat-interaction@0.2.1`
-  版本不兼容跳过警告，无 failed activation。真实 MCP OAuth 授权 / Codex·Claude 配置
-  导入 / DeepSeek 账号导出仍未跑真实网络 E2E。
+  版本不兼容跳过警告，无 failed activation。真实 TUI 会话命令级 E2E
+  （`node_modules/.probe-030rc3/rc5-verify/cmd-e2e/report.json`）跑通 `/worktree
+  new|list|exit`（浮窗分行显示）、`/changes stage|commit`、`@` 插件候选菜单（20 个插件）、
+  `/mcp import` 候选扫描（picker 后取消）、`/mcp login|logout` 不存在 server 报错与
+  `/import deepseek` 无工作区提示。**未**验证：真实 DeepSeek 账号导出导入、MCP OAuth 授权
+  成功、Codex·Claude 配置真正导入、子代理 `/model` 命令级 E2E、`/worktree --fetch` 与
+  `/changes unstage|discard` 真机执行（均只有 fake smoke / 结构化桩）。
 - **rc.3 的 CUA（电脑操作）不是 TUI 功能**：rc.3 把原来的可选实验 bundle
   `@deepseek-ai/dsh-cua-bundle` 退役，CUA 折进 Web 组合 `@deepseek-ai/dsh-web-app`
   （`cua.patch.yml` 的 `ui-cua` 行 `enabled` 默认 true），旧 profile 由 `dsh-app-boot`
