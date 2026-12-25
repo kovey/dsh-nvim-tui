@@ -4477,6 +4477,10 @@ description:
     const listLines = (floats.at(-1)?.[1] ?? []) as string[]
     assert.ok(listLines.some((l) => l.includes('wt-feature')), 'worktree list shows the branch')
     assert.ok(listLines.some((l) => l.includes(wt.path)), 'worktree list shows the checkout path')
+    assert.ok(listLines.every((l) => !/[\r\n]/.test(l)),
+      'worktree list passes one buffer row per line (nvim_buf_set_lines rejects embedded newlines)')
+    assert.ok(listLines.some((l) => l.trimStart().startsWith('base ') && l.includes(wt.baseCommit.slice(0, 12))),
+      'worktree list keeps the base detail as its own row')
 
     await worktreeCommand(fakeWt as never, 'restore')
     assert.equal(picks, 1, 'worktree restore without a path opens the picker')

@@ -46,7 +46,7 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
 
 | 依赖 | 要求 | 说明 |
 |---|---|---|
-| [dsh](https://www.npmjs.com/package/@deepseek-ai/dsh) | `>=0.3.0-rc.1 <0.4.0` | 已实测 **0.3.0-rc.3** 隔离宿主上的 headless 启动（`dsh --version` = `0.3.0-rc.3`，exit 0）：**最小 profile（`@deepseek-ai/dsh-base@0.3.0-rc.3` + `dsh-nvim-tui` 打包产物）下 peer 全绑定 rc.3**（`@deepseek-ai/cordis` 4.2.1），rc.3 path-mapped 类型检查 exit 0；`devDependencies` 的 17 个 `@deepseek-ai/dsh-*` 钉 `0.3.0-rc.3`（含 TUI 挂载的 `@deepseek-ai/dsh-host-webserver`、`@deepseek-ai/dsh-client-connection`、`@deepseek-ai/dsh-deepseek-chat-import`）、`@deepseek-ai/cordis` 对齐 `~4.2.1`（共 18 个 `@deepseek-ai/*`），既有 4 条 `peerDependencies` 与 `engines.dsh` 保持 `>=0.3.0-rc.1 <0.4.0`（兼容 rc.1+ 宿主；新增的 `client-connection` / `deepseek-chat-import` 两条 peer 为 `>=0.3.0-rc.3 <0.4.0`）；rc.1 → rc.3 对 TUI 消费面**无 breaking**（只有注释改动，见 [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)），rc.3 的 user-questions 超时面两条路径都已在 TUI 落地（blocking `timeout.id` 倒计时 + `h` hold；timed `wait:{callId,timed:true}` 的 `attachWait` claim 倒计时 / `h` 保持 / 到期释放 claim，见下）；**没有**做真实模型对话，也**没有**在 rc.3 上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke（历史真机基线仍是更早的 rc 版本）；完整 profile 未在 rc.3 上验证；0.2.2 及更早系列不再声明兼容（历史记录见 [docs/RC4-ADAPTATION.md](./docs/RC4-ADAPTATION.md)） |
+| [dsh](https://www.npmjs.com/package/@deepseek-ai/dsh) | `>=0.3.0-rc.1 <0.4.0` | 已实测 **0.3.0-rc.3** 隔离宿主与 **0.3.0-rc.5** 真实 `nvim-tui` profile 等价副本上的 headless 启动（exit 0）：**最小 profile（`@deepseek-ai/dsh-base@0.3.0-rc.3` + `dsh-nvim-tui` 打包产物）下 peer 全绑定 rc.3**（`@deepseek-ai/cordis` 4.2.1），rc.3 path-mapped 类型检查 exit 0；`devDependencies` 的 20 个 `@deepseek-ai/dsh-*` 钉 `0.3.0-rc.3`（含 TUI 挂载的 `@deepseek-ai/dsh-host-webserver`、`@deepseek-ai/dsh-client-connection`、`@deepseek-ai/dsh-deepseek-chat-import`、`@deepseek-ai/dsh-experimental-worktree`、`@deepseek-ai/dsh-mcp-manager`、`@deepseek-ai/dsh-client-ui-connectors`）、`@deepseek-ai/cordis` 对齐 `~4.2.1`（共 21 个 `@deepseek-ai/*`），既有 4 条 `peerDependencies` 与 `engines.dsh` 保持 `>=0.3.0-rc.1 <0.4.0`（兼容 rc.1+ 宿主；新增的 5 条 peer 为 `>=0.3.0-rc.3 <0.4.0`）；rc.1 → rc.3 对 TUI 消费面**无 breaking**（只有注释改动，见 [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)），rc.3 的 user-questions 超时面两条路径都已在 TUI 落地（blocking `timeout.id` 倒计时 + `h` hold；timed `wait:{callId,timed:true}` 的 `attachWait` claim 倒计时 / `h` 保持 / 到期释放 claim，见下）；**没有**做真实模型对话，也**没有**在 rc.3 上逐项重跑子代理 / AgentTeam / worktree / MCP 的能力真机 smoke（历史真机基线仍是更早的 rc 版本）；完整 profile 未在 rc.3 上验证，rc.5 上以真实 `nvim-tui` profile 等价副本验证 headless 启动与三服务挂载（见下）；0.2.2 及更早系列不再声明兼容（历史记录见 [docs/RC4-ADAPTATION.md](./docs/RC4-ADAPTATION.md)） |
 | [Neovim](https://neovim.io) | 0.9+（推荐 0.10+） | 0.10+ 完整体验（输入框四边框、弹窗提示嵌入边框）；0.9 可运行但降级 |
 | Node.js | `^24.22.3 \|\| >=26.13.1` | 跟随 dsh 0.3.0-rc.1 / rc.3 的 `engines` 要求（逐字一致）；旧 Node 不在支持范围，验证在 Node 24.22.3 上完成；**TUI 启动时主动检查 Node 版本**（`src/kernel/node-version.ts`），不在范围内会在创建 App / boot 之前向 stderr 打印当前版本与 `nvm use 24.22.3` 提示并以 exit 1 退出（`--help` / `--version` 不受影响）；Node 24.22.3 起截断的 zstd 帧解压抛 `Z_BUF_ERROR`，TUI 已把该情况归为 torn → `empty` |
 
@@ -121,9 +121,23 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
   rc.3 的账号导出导入 / 子代理选模 / MCP 登录与导入入口已在 TUI 接入：`cordis.patch.yml`
   新增 `connection` 与 `deepseek-chat-import` 行后，rc.3 隔离 profile 的 `--dump-config`
   与 headless 启动 exit 0（补 `workspace` 行后 `deepseekChatImport` / `workspaceRegistry`
-  服务就绪；`mcp-manager` 与 `dsh-client-ui-connectors` 也实测可挂载但不默认写入 bundle
-  patch，按需在 profile patch 添加）；真实账号导出导入 / MCP OAuth 授权未跑 E2E。
-  逐项差异、支持矩阵与未覆盖项见 [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)。
+  服务就绪；`mcp-manager` 与 `dsh-client-ui-connectors` 也实测可挂载，本版起与
+  `dsh-experimental-worktree` 一起默认写入 bundle patch，见下条）；真实账号导出导入 /
+  MCP OAuth 授权未跑 E2E。逐项差异、支持矩阵与未覆盖项见
+  [docs/RC3-ADAPTATION.md](./docs/RC3-ADAPTATION.md)。
+- **rc.5 默认挂载 worktrees / mcpManager / connectors**：`cordis.patch.yml` 新增三行
+  `nvim-tui-worktrees`（`@deepseek-ai/dsh-experimental-worktree`）、
+  `nvim-tui-mcp-manager`（`@deepseek-ai/dsh-mcp-manager`，`config.servers: {}`）、
+  `nvim-tui-connectors`（`@deepseek-ai/dsh-client-ui-connectors`），行 id 统一
+  `nvim-tui-` 前缀，避免与官方 `dsh-web-app` 的 `mcp-manager` / `client-ui-connectors`
+  等行重复。rc.5 真实 `nvim-tui` profile 等价副本
+  （`node_modules/.probe-030rc3/rc5-verify`）上实测：`--dump-config` exit 0 且三行进入
+  组合；只读探针 overlay 报 `worktrees` / `mcpManager` / `connectors` 三服务 PRESENT
+  （`create/enter/exit`、`startAuthorization/signOut/list`、
+  `scanImports/importServers` 均为 function）；headless 启动 exit 0（`boot-complete` →
+  `quit code=0` → `nvim-exit code=0`），stderr 只有既有的 `dsh-chat-interaction@0.2.1`
+  版本不兼容跳过警告，无 failed activation。真实 MCP OAuth 授权 / Codex·Claude 配置
+  导入 / DeepSeek 账号导出仍未跑真实网络 E2E。
 - **rc.3 的 CUA（电脑操作）不是 TUI 功能**：rc.3 把原来的可选实验 bundle
   `@deepseek-ai/dsh-cua-bundle` 退役，CUA 折进 Web 组合 `@deepseek-ai/dsh-web-app`
   （`cua.patch.yml` 的 `ui-cua` 行 `enabled` 默认 true），旧 profile 由 `dsh-app-boot`
@@ -180,11 +194,15 @@ dsh plugin --profile tui add "kovey/dsh-nvim-tui#<tag>"
   子代理）；对话窗输入 `/model <provider/model> [reasoningEffort]` 调
   `subagents.selectModelByUser`（旧宿主回退 `selectModel`）切换该子代理模型，不发给
   子代理；`/workflow` 查看阶段树。
+- **Worktree**：`/worktree new|list|enter|exit|restore|diff` 走 TUI bundle patch 默认
+  挂载的 `@deepseek-ai/dsh-experimental-worktree`（`worktrees` 服务；`new --fetch`
+  先拉取指定远端分支再创建）；缺服务时明确提示，不崩溃。
 - **MCP 授权与导入**：`/mcp login <server>` 调 `mcpManager.startAuthorization` 并显示
   授权 URL/阶段（`/mcp status` 同步显示），`/mcp logout <server>` 调 `signOut`，
   `/mcp import` 在 `connectors` 服务可用时扫描 Codex / Claude Code 的 MCP 配置并用
-  `importServers` 逐项显示结果；缺 `mcpManager` / `connectors` 服务时明确提示（两者实测
-  可在 rc.3 profile 挂载，需按 UPGRADE 在 profile patch 添加）。
+  `importServers` 逐项显示结果；缺 `mcpManager` / `connectors` 服务时明确提示（本版起
+  TUI bundle patch 默认挂载 `nvim-tui-mcp-manager` / `nvim-tui-connectors`，rc.5 真实
+  `nvim-tui` profile 等价副本验证服务就绪）。
 - **多模态识图**：原生 image 直发；当前模型不支持图像时自动临时切到官方识图模型，
   回合结束切回。`<C-v>` 读剪贴板图片、`/image` 指定文件。
 - **DeepSeek 账号登录与默认模型**：`/account login` 复用官方账号插件，经 TUI 挂载的

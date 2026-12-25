@@ -30,10 +30,17 @@ const rowsOf = (app: App, rec: Rec): WorktreeCreation[] => {
 
 const showList = async (app: App, rows: WorktreeCreation[]): Promise<void> => {
   if (rows.length === 0) { app.notice(t('本会话没有创建过 worktree')); return }
-  const lines = [t('Worktree'), '', ...rows.map((row) => {
+  // show_lines_float forwards each entry straight to nvim_buf_set_lines, which
+  // rejects an entry containing "\n" ("'replacement string' item contains
+  // newlines") — a two-line entry made the whole float fail to open in real
+  // nvim (the fake smoke never executes Lua, so it only saw the joined
+  // string). Emit the detail row as its own entry.
+  const lines = [t('Worktree'), '']
+  for (const row of rows) {
     const w = row.worktree
-    return `${row.owned ? '●' : '○'} ${w.branch}  ${w.path}\n  base ${w.baseCommit.slice(0, 12)} · ${w.repositoryRoot}`
-  })]
+    lines.push(`${row.owned ? '●' : '○'} ${w.branch}  ${w.path}`)
+    lines.push(`  base ${w.baseCommit.slice(0, 12)} · ${w.repositoryRoot}`)
+  }
   await app.luaCall('require("dsh_tui").show_lines_float(...)', [t('Worktree'), lines]).catch((err: unknown) => {
     app.notice(tf('Worktree 浮窗打开失败: {0}', [(err as Error).message]))
   })

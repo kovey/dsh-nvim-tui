@@ -83,6 +83,38 @@
   （`h.cwd`）以及「未分组」子选择器都按同一 cwd 匹配；其他项目会话不会泄漏、同一会话不重复
   显示。
 
+### 默认挂载 worktrees / mcpManager / connectors（本版变更）
+
+> **结论先行**：宿主与 Node 版本要求不变（`engines.dsh` / `engines.node` 不动）。
+> `cordis.patch.yml` 默认新增三行（id 统一 `nvim-tui-` 前缀，避免与官方 `dsh-web-app`
+> 的 `mcp-manager` / `client-ui-connectors` 等行冲突）：
+>
+> - `nvim-tui-worktrees` → `@deepseek-ai/dsh-experimental-worktree`（`worktrees` 服务）
+> - `nvim-tui-mcp-manager` → `@deepseek-ai/dsh-mcp-manager`（`config.servers: {}`）
+> - `nvim-tui-connectors` → `@deepseek-ai/dsh-client-ui-connectors`（`connectors` 服务）
+>
+> `package.json` 增加三者 peer（`>=0.3.0-rc.3 <0.4.0`）与 devDependency `0.3.0-rc.3`，
+> `package-lock.json` 用 Node 24.22.3 `npm install --package-lock-only --ignore-scripts
+> --no-audit --no-fund` 更新（未 `npm ci`）。
+
+- **需要做什么**：升级到包含本改动的插件版本并重启 dsh（让 bundle patch 的新行进入组合）。
+  若你之前按旧版指南在 profile 的 `cordis.patch.yml` 手工添加了 `id: mcp-manager` /
+  `id: connectors` 行，请先删掉这两行（bundle 已默认挂载同一服务，不要重复插入同服务行）；
+  若 profile 自己定义了 `nvim-tui-worktrees` / `nvim-tui-mcp-manager` /
+  `nvim-tui-connectors` 同名 id，同样需要改名或删掉以避免 duplicate id。
+- **现在默认可用**：`/worktree new|list|enter|exit|restore|diff`（`worktrees` 服务）、
+  `/mcp login|logout|status|probe`（`mcpManager` 服务）、`/mcp import`
+  （`connectors` 服务）。缺服务 / 缺方法时命令仍明确提示，不崩溃、不伪造成功。
+- **验证边界（如实说明）**：在真实 `nvim-tui` profile 的 rc.5 等价副本
+  （`node_modules/.probe-030rc3/rc5-verify`）上验证：`--dump-config` exit 0 且三行进入
+  组合；只读服务探针报 `worktrees` / `mcpManager` / `connectors` 均 PRESENT（`create/
+  enter/exit`、`startAuthorization/signOut/list`、`scanImports/importServers` 为
+  function）；不带 overlay 的 headless 启动 exit 0（`boot-complete` → `quit code=0` →
+  `nvim-exit code=0`），stderr 只有既有的 `dsh-chat-interaction@0.2.1` 版本不兼容跳过
+  警告，无 failed activation。**没有**跑真实网络 E2E：MCP OAuth 授权（`startAuthorization`
+  需要真实浏览器/凭据）、真实 Codex / Claude Code 配置导入、真实 DeepSeek 账号导出导入，
+  也没有在真实 TUI 会话里逐项手工执行这些命令。
+
 ### 官方账号浏览器登录与默认模型（本版新增）
 
 > **结论先行**：宿主与 Node 版本不变（`engines.dsh` / `engines.node` 不动）。TUI bundle
@@ -175,28 +207,19 @@
   `logout <server>` 调 `signOut(name)`；`import` 需要 `connectors` 服务，用
   `scanImports()` 展示 Codex / Claude Code 候选并用 `importServers([{id, digest}])` 导入，
   逐项显示 imported / skipped / failed。
-- **MCP 服务挂载（实测可挂载，不默认写入 TUI bundle patch）**：`mcpManager` 与
-  `connectors` 在 rc.3 隔离 profile 中验证可挂载并服务就绪（与 `workspace` 行一起；
-  headless exit 0），但 TUI bundle 不默认插入这两行以避免与用户已有 row / 官方 Web
-  组合重复 id（官方 `dsh-web-app` 也使用 `id: mcp-manager`；Connectors 实验 bundle 的
-  host 行 id 是 `client-ui-connectors`，服务名是 `connectors`）。需要 `/mcp login/logout`
-  或 `/mcp import` 时在 profile 的 `cordis.patch.yml` 添加（不要与已有同 id 行重复）：
-
-  ```yaml
-  - insert:
-      - id: mcp-manager
-        name: '@deepseek-ai/dsh-mcp-manager'
-      - id: connectors
-        name: '@deepseek-ai/dsh-client-ui-connectors'
-  ```
-
-  缺 `mcpManager` / `startAuthorization` / `signOut` / `connectors` /
-  `scanImports` / `importServers` 时命令均有明确提示，不崩溃、不伪造授权或导入成功。
+- **MCP 服务挂载（本版起默认写入 TUI bundle patch）**：`mcpManager` 与 `connectors`
+  现由 TUI bundle patch 的三行默认提供（`nvim-tui-mcp-manager` /
+  `nvim-tui-connectors`，另加 `nvim-tui-worktrees`，见上方「默认挂载 worktrees /
+  mcpManager / connectors」）。旧版指南要求手工添加的 profile 行（`id: mcp-manager` /
+  `id: connectors`）请删除，不要与默认行重复。缺 `mcpManager` / `startAuthorization` /
+  `signOut` / `connectors` / `scanImports` / `importServers` 时命令均有明确提示，不崩溃、
+  不伪造授权或导入成功。
 - **验证边界**：smoke（`scripts/smoke-mcp.ts` / `scripts/smoke-import.ts` 由
   `scripts/smoke.ts` 调用）用 fake 服务覆盖导入成功/失败/超时/中断/缺服务/取消、授权 URL
   与轮询、导入候选/阻止项/imported/skipped/failed、legacy selectModel 等；**没有**运行
   真实 DeepSeek 账号导出导入 E2E、真实 MCP OAuth 授权，或真实 Codex/Claude 配置导入。
-  rc.3 隔离 profile 只验证了 bundle patch 行可加载、服务就绪与 headless 启动 exit 0。
+  rc.3 隔离 profile 只验证了 bundle patch 行可加载、服务就绪与 headless 启动 exit 0；
+  rc.5 真实 profile 等价副本的三服务 PRESENT 与 headless 启动见上方「默认挂载」小节。
 
 ---
 

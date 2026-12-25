@@ -34,3 +34,24 @@
       name: '@deepseek-ai/dsh-deepseek-chat-import'
       config:
         stagingDirectory: !!js dshHomePath('cache', 'deepseek-chat-import')
+
+    # rc.5 worktree service (the `worktrees` service behind /worktree
+    # enter/exit/new --fetch). Row ids are prefixed `nvim-tui-` so a profile
+    # that also mounts the official web-app bundle (which uses ids like
+    # `mcp-manager` / `client-ui-connectors`) does not hit duplicate-id
+    # conflicts; service names are fixed by the plugins themselves.
+    - id: nvim-tui-worktrees
+      name: '@deepseek-ai/dsh-experimental-worktree'
+
+    # rc.5 MCP manager (`mcpManager` service behind /mcp login/logout/status):
+    # one fleet of mcp-client instances. `servers` is the Settings-editable
+    # base map; empty by default.
+    - id: nvim-tui-mcp-manager
+      name: '@deepseek-ai/dsh-mcp-manager'
+      config:
+        servers: {}
+
+    # rc.5 Connectors host service (`connectors` service behind /mcp import:
+    # scanImports / importServers for Codex and Claude Code MCP configs).
+    - id: nvim-tui-connectors
+      name: '@deepseek-ai/dsh-client-ui-connectors'

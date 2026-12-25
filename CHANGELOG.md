@@ -5,6 +5,31 @@
 
 ## [Unreleased]
 
+### Changed · 默认挂载 worktrees / mcpManager / connectors（rc.5 真实 profile 验证）
+
+把 rc.5 的三个宿主服务行写进 TUI bundle patch，`/worktree enter|exit|--fetch`、
+`/mcp login|logout` 与 `/mcp import` 不再依赖 profile 手工补行（AC-001 / AC-002）。
+
+- **`cordis.patch.yml` 新增三行**（唯一 id，避免与官方 `dsh-web-app` 的
+  `mcp-manager` / `client-ui-connectors` 等行冲突）：
+  - `nvim-tui-worktrees` → `@deepseek-ai/dsh-experimental-worktree`（`worktrees` 服务）
+  - `nvim-tui-mcp-manager` → `@deepseek-ai/dsh-mcp-manager`（`config.servers: {}`，
+    `mcpManager` 服务）
+  - `nvim-tui-connectors` → `@deepseek-ai/dsh-client-ui-connectors`（`connectors` 服务）
+- **依赖**：`package.json` 增加三者 peer（`>=0.3.0-rc.3 <0.4.0`）与 devDependency
+  `0.3.0-rc.3`；`package-lock.json` 用 Node 24.22.3
+  `npm install --package-lock-only --ignore-scripts --no-audit --no-fund` 更新（未 `npm ci`；
+  新增三个包及 69 个传递 / peer 依赖条目，既有条目版本不变）。
+- **验证（真实 rc.5 `nvim-tui` profile 等价副本，`node_modules/.probe-030rc3/rc5-verify`）**：
+  `dsh --profile nvim-tui --dump-config` exit 0 且三行进入组合；只读探针 overlay
+  `service-probe` 报 `worktrees` / `mcpManager` / `connectors` 全部 PRESENT（方法
+  `worktrees.create/enter/exit`、`mcpManager.startAuthorization/signOut/list`、
+  `connectors.scanImports/importServers` 均为 function；`pluginInventory` 140 → 143）；
+  不带 overlay 的 headless 启动 exit 0（`boot-complete` → `quit code=0` →
+  `nvim-exit code=0`），stderr 只有既有的 `dsh-chat-interaction@0.2.1` 版本不兼容跳过
+  警告，无 failed activation。**未**跑真实网络 E2E（MCP OAuth 授权 / Codex·Claude 配置
+  导入 / DeepSeek 账号导出导入）。
+
 ### Added · DeepSeek 账号导入、子代理 `/model`、MCP 登录/登出/导入
 
 补齐 rc.3 的账号导出导入、子代理对话按用户选模与 MCP 授权/导入入口（AC-002 / AC-003 /
@@ -36,8 +61,9 @@ AC-004 / AC-006）。
   服务不激活，命令明确提示缺服务）；指向不存在包的行不会阻断启动（实测）。
   `mcp-manager`（`@deepseek-ai/dsh-mcp-manager`）与 `connectors`
   （`@deepseek-ai/dsh-client-ui-connectors`，id `connectors`）在 rc.3 同样验证可挂载
-  （`mcpManager` / `connectors` 服务就绪，exit 0），但**未**默认写入 TUI bundle patch
-  （避免与用户已有 row / 官方 web-app 组合重复 id；需要时按 UPGRADE 添加 profile patch 行）。
+  （`mcpManager` / `connectors` 服务就绪，exit 0），**本版起已改为默认写入 TUI bundle
+  patch**（id `nvim-tui-mcp-manager` / `nvim-tui-connectors`，另加
+  `nvim-tui-worktrees`，见上方 `Changed` 条目；旧版指南建议的 profile 手工行请删除）。
 - **子代理对话 `/model <provider/model> [reasoningEffort]`**：新增
   `src/subagents/model-switch.ts`；`sendToSubagent` 在 prompt 队列校验与 optimistic
   echo 之前拦截 `/model`，解析 provider/model（可选 reasoningEffort）后按 rc.3

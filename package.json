@@ -39,9 +39,12 @@
   "peerDependencies": {
     "@deepseek-ai/dsh-agent": ">=0.3.0-rc.1 <0.4.0",
     "@deepseek-ai/dsh-client-connection": ">=0.3.0-rc.3 <0.4.0",
+    "@deepseek-ai/dsh-client-ui-connectors": ">=0.3.0-rc.3 <0.4.0",
     "@deepseek-ai/dsh-deepseek-chat-import": ">=0.3.0-rc.3 <0.4.0",
+    "@deepseek-ai/dsh-experimental-worktree": ">=0.3.0-rc.3 <0.4.0",
     "@deepseek-ai/dsh-host-webserver": ">=0.3.0-rc.1 <0.4.0",
     "@deepseek-ai/dsh-llm": ">=0.3.0-rc.1 <0.4.0",
+    "@deepseek-ai/dsh-mcp-manager": ">=0.3.0-rc.3 <0.4.0",
     "@deepseek-ai/dsh-tools": ">=0.3.0-rc.1 <0.4.0"
   },
   "peerDependenciesMeta": {
@@ -70,9 +73,12 @@
     "@deepseek-ai/cordis": "~4.2.1",
     "@deepseek-ai/dsh-agent": "0.3.0-rc.3",
     "@deepseek-ai/dsh-client-connection": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-connectors": "0.3.0-rc.3",
     "@deepseek-ai/dsh-deepseek-chat-import": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-experimental-worktree": "0.3.0-rc.3",
     "@deepseek-ai/dsh-host-webserver": "0.3.0-rc.3",
     "@deepseek-ai/dsh-llm": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-mcp-manager": "0.3.0-rc.3",
     "@deepseek-ai/dsh-ptc-runtime": "0.3.0-rc.3",
     "@deepseek-ai/dsh-sandbox": "0.3.0-rc.3",
     "@deepseek-ai/dsh-sandbox-policy": "0.3.0-rc.3",
